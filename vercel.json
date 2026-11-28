@@ -6,9 +6,32 @@
   "functions": {
     "api/post-preview.js": {
       "includeFiles": "frontend/dist/index.html"
+    },
+    "api/public-cache.js": {
+      "maxDuration": 60
     }
   },
   "rewrites": [
+    {
+      "source": "/api/public/bootstrap",
+      "destination": "/api/public-cache?resource=bootstrap"
+    },
+    {
+      "source": "/api/public/committee",
+      "destination": "/api/public-cache?resource=committee"
+    },
+    {
+      "source": "/api/public/posts",
+      "destination": "/api/public-cache?resource=posts"
+    },
+    {
+      "source": "/api/public/posts/:id",
+      "destination": "/api/public-cache?resource=post&id=:id"
+    },
+    {
+      "source": "/api/public/forms",
+      "destination": "/api/public-cache?resource=forms"
+    },
     {
       "source": "/posts/:id",
       "destination": "/api/post-preview?id=:id"
