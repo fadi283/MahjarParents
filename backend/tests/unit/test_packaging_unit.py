@@ -306,6 +306,8 @@ class TestWSGIAndDeploymentArtifacts:
         vercel = json.loads((PROJECT_ROOT / "vercel.json").read_text(encoding="utf-8"))
         assert "frontend" in vercel["buildCommand"]
         assert vercel["outputDirectory"] == "frontend/dist"
+        public_cache_fn = vercel.get("functions", {}).get("api/public-cache.js", {})
+        assert 30 <= int(public_cache_fn.get("maxDuration", 0)) <= 300
         rewrites = vercel.get("rewrites", [])
         post_rewrite_idx = next(
             (
@@ -323,6 +325,23 @@ class TestWSGIAndDeploymentArtifacts:
         assert post_rewrite_idx is not None
         assert catchall_idx is not None
         assert post_rewrite_idx < catchall_idx
+        for src, dst in (
+            ("/api/public/bootstrap", "/api/public-cache?resource=bootstrap"),
+            ("/api/public/committee", "/api/public-cache?resource=committee"),
+            ("/api/public/posts", "/api/public-cache?resource=posts"),
+            ("/api/public/posts/:id", "/api/public-cache?resource=post&id=:id"),
+            ("/api/public/forms", "/api/public-cache?resource=forms"),
+        ):
+            idx = next(
+                (
+                    i
+                    for i, r in enumerate(rewrites)
+                    if r.get("source") == src and r.get("destination") == dst
+                ),
+                None,
+            )
+            assert idx is not None, f"Missing Vercel rewrite for {src} -> {dst}"
+            assert idx < catchall_idx, f"Rewrite {src} must appear before catch-all"
         assert any(
             h.get("source") == "/assets/(.*)"
             for h in vercel.get("headers", [])

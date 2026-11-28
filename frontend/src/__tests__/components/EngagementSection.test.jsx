@@ -678,7 +678,14 @@ test('App integrates EngagementSection without showing any form by default and r
     path.resolve(process.cwd(), 'src/App.jsx'),
     'utf-8'
   );
-  assert.match(appSrc, /fetch\(['"]\/api\/forms['"]\)/);
+  const publicApiSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/utils/publicApi.js'),
+    'utf-8'
+  );
+  assert.match(appSrc, /hydratePublicData\(/);
+  assert.match(appSrc, /needForms:\s*usesDefaultForms/);
+  assert.match(publicApiSrc, /['"]\/api\/forms['"]/);
+  assert.match(publicApiSrc, /['"]\/api\/public\/bootstrap['"]/);
   assert.match(appSrc, /nextData\?\.forms/);
 });
 

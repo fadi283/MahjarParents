@@ -7,8 +7,9 @@ import AdminDashboard from './components/admin/AdminDashboard.jsx';
 import { defaultAnnouncementsPosts } from './data/announcementsPosts.js';
 import { defaultCommitteeMembers } from './data/committeeMembers.js';
 import { defaultEngagementForms } from './data/engagementForms.js';
-import { API_BASE_URL, buildApiUrl } from './utils/apiConfig.js';
+import { API_BASE_URL } from './utils/apiConfig.js';
 import { applyDocumentMetaForPost } from './utils/documentMeta.js';
+import { hydratePublicData } from './utils/publicApi.js';
 import { enforceDocumentRtl, RTL_ROOT_ATTRIBUTES } from './utils/rtlLayout.js';
 import { parsePostIdFromLocation } from './utils/whatsappShare.js';
 import './styles.css';
@@ -135,51 +136,19 @@ export default function App({
     let cancelled = false;
     async function hydratePublicContent() {
       try {
-        const requests = [];
-        if (usesDefaultMembers) {
-          requests.push(
-            (API_BASE_URL
-              ? fetch(buildApiUrl('/api/committee'))
-              : fetch('/api/committee')
-            ).then((r) => (r.ok ? r.json() : null))
-          );
-        } else {
-          requests.push(Promise.resolve(null));
-        }
-        if (usesDefaultPosts) {
-          requests.push(
-            (API_BASE_URL
-              ? fetch(buildApiUrl('/api/posts'))
-              : fetch('/api/posts')
-            ).then((r) => (r.ok ? r.json() : null))
-          );
-        } else {
-          requests.push(Promise.resolve(null));
-        }
-        if (usesDefaultForms) {
-          requests.push(
-            (API_BASE_URL
-              ? fetch(buildApiUrl('/api/forms'))
-              : fetch('/api/forms')
-            ).then((r) => (r.ok ? r.json() : null))
-          );
-        } else {
-          requests.push(Promise.resolve(null));
-        }
-        if (usesDefaultPosts && activePostId) {
-          const singleApiPath = `/api/posts/${encodeURIComponent(activePostId)}`;
-          requests.push(
-            (API_BASE_URL
-              ? fetch(buildApiUrl(singleApiPath))
-              : fetch(singleApiPath)
-            ).then((r) => (r.ok ? r.json() : null))
-          );
-        } else {
-          requests.push(Promise.resolve(null));
-        }
-
-        const [fetchedMembers, fetchedPosts, fetchedForms, fetchedSinglePost] =
-          await Promise.all(requests);
+        const {
+          members: fetchedMembers,
+          posts: fetchedPosts,
+          forms: fetchedForms,
+          singlePost: fetchedSinglePost,
+        } = await hydratePublicData({
+          fetchImpl: fetch,
+          apiBaseUrl: API_BASE_URL,
+          needMembers: usesDefaultMembers,
+          needPosts: usesDefaultPosts,
+          needForms: usesDefaultForms,
+          activePostId,
+        });
         if (cancelled) return;
         if (Array.isArray(fetchedMembers)) {
           setLiveMembers(fetchedMembers);
@@ -206,8 +175,6 @@ export default function App({
         }
         if (Array.isArray(fetchedForms)) {
           setLiveForms(fetchedForms);
-        } else if (Array.isArray(fetchedForms?.items)) {
-          setLiveForms(fetchedForms.items);
         }
       } catch {
         // Keep bundled fallback data when backend API is unavailable
