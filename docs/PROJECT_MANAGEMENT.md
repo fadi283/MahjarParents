@@ -78,3 +78,24 @@ After pushing these files to `main`:
    - Select both required checks:
      - `CI Quality Gate`
      - `PR Governance`
+
+---
+
+## 5. AI-Assisted Backlog & Archive Sync
+
+You can import historical Epics/Stories (`Epics 1–3`, closed) and active planned items (`Epic 4`, open) from `docs/backlog-seed.json`, as well as ask Antigravity to generate new Epics, Stories, Tasks, and Bugs directly:
+
+1. **Import Archive & Active Backlog (Zero Local Token Needed):**
+   - Ensure `Sync Repository Labels` has run first so all 20 labels exist.
+   - On your `Mahjar Parents Backlog` Project v2 board, ensure **Workflows → `Auto-add to project`** (`is:issue,pr`) and **`Item closed` → `Done`** are enabled.
+   - Open **Actions → Sync Backlog & Archive to GitHub Issues → Run workflow**:
+     - First run with `dry_run: true` (default) to preview all 21 planned items in the workflow logs.
+     - Then run with `dry_run: false` to idempotently create, link sub-issues, and close archived Epics 1–3.
+2. **Create New Work Items via AI (`mahjar-github-pm` skill + `scripts/github_backlog.py`):**
+   - Ask Antigravity in plain language (e.g., *"Create an Epic and 3 Stories for parent notifications"*).
+   - Antigravity drafts the structured JSON using `.github/labels.json`, previews it offline with:
+     ```bash
+     python3 scripts/github_backlog.py create --input <draft.json> --repo fadi283/MahjarParents --dry-run
+     ```
+   - Publish either directly from your terminal (with `GITHUB_TOKEN` exported) or via `sync-backlog.yml` after merging to `main`.
+   - Every synced issue embeds a hidden `<!-- mahjar-backlog-key: ... -->` marker so re-running `sync` never creates duplicates.

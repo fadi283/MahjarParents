@@ -1,0 +1,187 @@
+[
+  {
+    "key": "epic-1",
+    "type": "epic",
+    "state": "closed",
+    "title": "[EPIC] Epic 1: Committee & Content Management",
+    "labels": ["type:epic", "priority:p1", "area:frontend", "area:backend"],
+    "body": "### Goal & Business Value\nEstablish the core Mahjar Parents community portal: committee directory (`FR-01`), reverse-chronological announcements & events feed (`FR-02`), OpenCV image optimization and multi-type external media embeds (`FR-03`), and the protected Admin CMS (`FR-06`).\n\n### Scope & Requirements (FR / NFR)\n- **FR-01:** Committee Directory Display\n- **FR-02:** Announcements & Events Feed\n- **FR-03:** Embedded Multimedia & Image Optimization (WebP/JPEG via OpenCV + `video`, `reel`, `post`, `image`, `audio` links)\n- **FR-06:** Protected Admin CMS\n\n### Planned Child Stories\n- [x] Story 1.1: Committee Directory Display\n- [x] Story 1.2: Announcements & Events Feed\n- [x] Story 1.3: Embedded Multimedia & Image Optimization\n- [x] Story 1.4: Protected Admin CMS\n\n### Archive Status\nCompleted and merged on `main` (historical archive imported from `srs_and_epics.md`)."
+  },
+  {
+    "key": "story-1.1",
+    "type": "story",
+    "parent": "epic-1",
+    "state": "closed",
+    "title": "[STORY] Story 1.1: Committee Directory Display",
+    "labels": ["type:story", "priority:p1", "area:frontend", "area:backend"],
+    "body": "### User Story\nAs a parent, I want to view the committee member directory with names, roles, responsibility summaries, and optional avatars so that I know who represents us on the Parents Committee.\n\n### Completed Tasks\n- [x] **Task 1.1.1 (React UI):** Build RTL-compliant, mobile-first committee member cards in React displaying full name, role/title, brief responsibility summary, and optional avatar image with accessible touch targets (`>= 44 x 44px`).\n- [x] **Task 1.1.2 (Flask API):** Implement `GET /api/committee` in Flask to return ordered committee member records and cache responses appropriately for fast reads."
+  },
+  {
+    "key": "story-1.2",
+    "type": "story",
+    "parent": "epic-1",
+    "state": "closed",
+    "title": "[STORY] Story 1.2: Announcements & Events Feed",
+    "labels": ["type:story", "priority:p1", "area:frontend", "area:backend"],
+    "body": "### User Story\nAs a parent, I want a reverse-chronological feed of school announcements and events with category filtering so that I never miss important committee updates.\n\n### Completed Tasks\n- [x] **Task 1.2.1 (React UI):** Implement a reverse-chronological announcements and events feed in React with category filtering (`general`, `upcoming_event`, `student_activity`, `updates`) and responsive layout across mobile and desktop viewports.\n- [x] **Task 1.2.2 (Flask API):** Create `GET /api/posts` in Flask supporting category query parameters, pagination/ordering (newest first), and lightweight payloads to keep TTFB under `500ms`."
+  },
+  {
+    "key": "story-1.3",
+    "type": "story",
+    "parent": "epic-1",
+    "state": "closed",
+    "title": "[STORY] Story 1.3: Embedded Multimedia & Image Optimization",
+    "labels": ["type:story", "priority:p1", "area:frontend", "area:backend"],
+    "body": "### User Story\nAs a parent and committee editor, I want fast-loading compressed images and safe external media embeds (`video`, `reel`, `post`, `image`, `audio`) without storing raw audio/video files on the free-tier server.\n\n### Completed Tasks\n- [x] **Task 1.3.1 (Flask + OpenCV Pipeline):** Build an image-ingestion/optimization utility in Flask using OpenCV (`cv2`) to validate uploaded images, resize oversized dimensions, strip unnecessary metadata, and export compressed WebP/JPEG assets while validating and normalizing multi-type external media links (`video`, `reel`, `post`, `image`, `audio`) across trusted social/media platforms and safe public HTTPS external images without storing raw audio/video files on the server.\n- [x] **Task 1.3.2 (React UI):** Build media renderers in React that apply `loading=\"lazy\"` to images and safely render allowlisted multi-type external media inside post detail views across three render modes (`iframe`, `image`, and `card`) without bundling heavy media files into the hosting tier."
+  },
+  {
+    "key": "story-1.4",
+    "type": "story",
+    "parent": "epic-1",
+    "state": "closed",
+    "title": "[STORY] Story 1.4: Protected Admin CMS",
+    "labels": ["type:story", "priority:p1", "area:frontend", "area:backend", "area:security"],
+    "body": "### User Story\nAs a committee editor, I want a password-protected Admin CMS to create, edit, reorder, and delete committee members, announcements, media links, and Google Forms without touching source code.\n\n### Completed Tasks\n- [x] **Task 1.4.1 (Flask Auth & CRUD):** Implement authenticated admin endpoints in Flask (`POST`/`PUT`/`DELETE` for committee members, posts, media links, and Google Forms embed URLs) protected via session/token authentication and strict URL/input sanitization against XSS and untrusted embed domains.\n- [x] **Task 1.4.2 (React Admin View):** Build a protected admin interface in React allowing committee editors to create, edit, and delete committee profiles, announcements, media links, and embedded form URLs without touching code."
+  },
+  {
+    "key": "epic-2",
+    "type": "epic",
+    "state": "closed",
+    "title": "[EPIC] Epic 2: Community Engagement & Sharing",
+    "labels": ["type:epic", "priority:p1", "area:frontend", "area:backend"],
+    "body": "### Goal & Business Value\nEnable zero-login parent engagement through embedded Google Forms (`FR-04`) and instant deep-link sharing to parent WhatsApp groups (`FR-05`).\n\n### Scope & Requirements (FR / NFR)\n- **FR-04:** Embedded Google Forms Interaction (feedback, general help/issues, event registration)\n- **FR-05:** WhatsApp & Deep-Link Sharing\n\n### Planned Child Stories\n- [x] Story 2.1: Embedded Google Forms Interaction\n- [x] Story 2.2: WhatsApp Sharing\n\n### Archive Status\nCompleted and merged on `main` (historical archive imported from `srs_and_epics.md`)."
+  },
+  {
+    "key": "story-2.1",
+    "type": "story",
+    "parent": "epic-2",
+    "state": "closed",
+    "title": "[STORY] Story 2.1: Embedded Google Forms Interaction",
+    "labels": ["type:story", "priority:p1", "area:frontend", "area:backend"],
+    "body": "### User Story\nAs a parent, I want to submit suggestions, report general school issues, and register for events directly inside the platform without logging in.\n\n### Completed Tasks\n- [x] **Task 2.1.1 (Flask Config API):** Expose active Google Forms configurations/URLs (feedback/suggestions, general issue/help requests, event registration) from Flask with domain validation restricted to trusted Google Forms URLs.\n- [x] **Task 2.1.2 (React Engagement View):** Create a zero-login engagement section in React rendering lazy-loaded Google Forms `<iframe>` embeds and direct fallback links on mobile and desktop."
+  },
+  {
+    "key": "story-2.2",
+    "type": "story",
+    "parent": "epic-2",
+    "state": "closed",
+    "title": "[STORY] Story 2.2: WhatsApp Sharing",
+    "labels": ["type:story", "priority:p1", "area:frontend"],
+    "body": "### User Story\nAs a parent or committee member, I want a one-tap WhatsApp share button on every announcement so I can quickly distribute direct links in parent chat groups.\n\n### Completed Tasks\n- [x] **Task 2.2.1 (React Share Component):** Add a share action on each announcement and event card in React that constructs a URL-encoded WhatsApp share link (`https://wa.me/?text=...` or Web Share API fallback) containing the post title and direct link."
+  },
+  {
+    "key": "epic-3",
+    "type": "epic",
+    "state": "closed",
+    "title": "[EPIC] Epic 3: Platform Architecture, Performance & Security",
+    "labels": ["type:epic", "priority:p0", "area:security", "area:performance", "area:ci-cd"],
+    "body": "### Goal & Business Value\nHarden security, RTL mobile-first UX, free-tier deployment packaging, and concurrency performance to sustain 500 concurrent users under 500ms TTFB with zero `5xx` errors on 512 MB RAM free-tier hosting.\n\n### Scope & Requirements (FR / NFR)\n- **NFR 5.1:** 500 concurrent users, `< 500ms` TTFB, lazy-loaded WebP assets\n- **NFR 5.2:** Arabic RTL (`dir=\"rtl\"`), `>= 44x44px` touch targets, zero-friction UX\n- **NFR 5.3:** HTTPS, XSS sanitization, strict CORS, CSP `frame-src`, rate limiting\n\n### Planned Child Stories\n- [x] Story 3.1: Free-Tier Deployment & Security Hardening\n- [x] Story 3.2: Responsiveness, RTL & Load Performance\n\n### Archive Status\nCompleted and merged on `main` (historical archive imported from `srs_and_epics.md`)."
+  },
+  {
+    "key": "story-3.1",
+    "type": "story",
+    "parent": "epic-3",
+    "state": "closed",
+    "title": "[STORY] Story 3.1: Free-Tier Deployment & Security Hardening",
+    "labels": ["type:story", "priority:p0", "area:security", "area:backend", "area:ci-cd"],
+    "body": "### User Story\nAs the platform maintainer, I want strict HTTPS/CORS/CSP/rate-limiting protections and free-tier deployment pipelines across Render, Vercel, Docker, SQLite WAL, and Neon PostgreSQL.\n\n### Completed Tasks\n- [x] **Task 3.1.1 (Flask Security & CORS):** Configure Flask with HTTPS enforcement/headers, strict CORS rules, input sanitization, rate limiting on auth/write routes, and environment-based secrets for zero-budget/free-tier hosting.\n- [x] **Task 3.1.2 (React + Flask Free-Tier Packaging):** Configure build and deployment pipelines for React and Flask on free-tier hosting platforms, persisting lightweight structured data (JSON/SQLite/Neon PostgreSQL) and OpenCV-processed image assets while avoiding heavy server-side video/audio storage."
+  },
+  {
+    "key": "story-3.2",
+    "type": "story",
+    "parent": "epic-3",
+    "state": "closed",
+    "title": "[STORY] Story 3.2: Responsiveness, RTL & Load Performance",
+    "labels": ["type:story", "priority:p1", "area:frontend", "area:performance"],
+    "body": "### User Story\nAs a parent on a mobile connection, I want an instant, well-aligned Arabic RTL interface that remains fast and error-free even during 500-user announcement spikes.\n\n### Completed Tasks\n- [x] **Task 3.2.1 (React RTL & Mobile-First Styling):** Enforce `dir=\"rtl\"`, Arabic typography, and mobile-first responsive breakpoints in React, verifying visual integrity across mobile (iOS/Android) and desktop browsers.\n- [x] **Task 3.2.2 (Performance & Concurrency Verification):** Run load and latency benchmarks simulating up to 500 concurrent users, verifying average response times stay below `500ms` with zero `5xx` errors under free-tier resource limits."
+  },
+  {
+    "key": "epic-4",
+    "type": "epic",
+    "state": "open",
+    "title": "[EPIC] Epic 4: Future Enhancements & Editorial Additions",
+    "labels": ["type:epic", "priority:p2", "status:ready", "area:frontend", "area:backend"],
+    "body": "### Goal & Business Value\nEnhance the Admin CMS editorial workflow so committee editors can prepare announcement drafts safely, toggle public visibility without deleting posts, and preserve multi-line paragraph breaks across editing and display.\n\n### Scope & Requirements (FR / NFR)\n- **Story 4.1:** Announcement Draft & Publishing Workflow\n- **Story 4.2:** Toggle Announcement Visibility on Platform\n- **Story 4.3:** Preserve Announcement Line Breaks & Paragraphs\n- **Guardrails:** Red-Green-Refactor TDD, RTL & `>= 44x44px` touch targets, bounded public caches, backward-compatible storage migrations across JSON, SQLite, and PostgreSQL.\n\n### Success Criteria\n- All 3 child Stories and 6 Tasks implemented via TDD and verified in CI.\n- Zero regressions in public feed performance or free-tier budgets."
+  },
+  {
+    "key": "story-4.1",
+    "type": "story",
+    "parent": "epic-4",
+    "state": "open",
+    "title": "[STORY] Story 4.1: Announcement Draft & Publishing Workflow",
+    "labels": ["type:story", "priority:p2", "status:ready", "area:frontend", "area:backend"],
+    "body": "### User Story\nAs a committee editor, I want to save announcements as drafts (`مسودة`) and publish (`منشور`) them only when reviewed so I can prepare content safely in production before parents see it.\n\n### Acceptance Criteria\n- [ ] Existing announcements default to `published` for full backward compatibility.\n- [ ] Public `GET /api/posts` returns `published` announcements only.\n- [ ] Admin CMS supports status selection, draft visual badges, status filtering, and one-click publish/unpublish actions.\n- [ ] Public posts cache is invalidated immediately on publish/unpublish transitions."
+  },
+  {
+    "key": "task-4.1.1",
+    "type": "task",
+    "parent": "story-4.1",
+    "state": "open",
+    "title": "[TASK] Task 4.1.1: Backend Draft/Published Status & Store Migrations",
+    "labels": ["type:task", "priority:p2", "status:ready", "area:backend"],
+    "body": "### Task Description\nAdd a `status` field (`draft` | `published`, defaulting to `published` for backward compatibility) to posts across JSON, SQLite, and PostgreSQL stores in `backend/cms_store.py` with idempotent schema migration. Filter public `GET /api/posts` responses to `published` posts only (clearing cache on status transitions), and allow authenticated admins to create, filter, preview, publish, and unpublish drafts via `/api/admin/posts`.\n\n### Definition of Done\n- [ ] Failing unit & integration tests written first (Red)\n- [ ] JSON, SQLite WAL, and PostgreSQL migrations verified idempotent\n- [ ] Public feed & cache invalidation tests pass (Green)"
+  },
+  {
+    "key": "task-4.1.2",
+    "type": "task",
+    "parent": "story-4.1",
+    "state": "open",
+    "title": "[TASK] Task 4.1.2: Admin CMS Draft Controls & Visual Badges",
+    "labels": ["type:task", "priority:p2", "status:ready", "area:frontend"],
+    "body": "### Task Description\nAdd a «مسودة / منشور» (`Draft` / `Published`) status selector, visual draft badge, status filter, and one-click publish/unpublish actions in the React Admin CMS posts panel (`frontend/src/components/admin/PostsAdminPanel.jsx`) so committee editors can prepare and review announcements safely inside production before making them visible to parents.\n\n### Definition of Done\n- [ ] Failing Vitest component tests written first (Red)\n- [ ] Arabic RTL controls & `>= 44x44px` touch targets implemented\n- [ ] `npm run test:frontend:fast` and `npm --prefix frontend run build:verify` pass (Green)"
+  },
+  {
+    "key": "story-4.2",
+    "type": "story",
+    "parent": "epic-4",
+    "state": "open",
+    "title": "[STORY] Story 4.2: Toggle Announcement Visibility on Platform",
+    "labels": ["type:story", "priority:p2", "status:ready", "area:frontend", "area:backend"],
+    "body": "### User Story\nAs a committee admin, I want to hide or re-enable an announcement on the platform without deleting it so I can temporarily pause outdated or sensitive notices while keeping their content and media links intact.\n\n### Acceptance Criteria\n- [ ] Posts expose `isVisible` (`is_visible`), defaulting to `true` for existing records.\n- [ ] Hidden announcements are excluded from `GET /api/posts`, `GET /api/posts/<id>`, `/posts/<id>`, and Vercel share preview/cache handlers (`api/post-preview.js`, `api/public-cache.js`).\n- [ ] Admin CMS provides RTL visibility toggle, one-click enable/disable button, «ظاهر على المنصة» / «مخفي» badges, and visibility filter."
+  },
+  {
+    "key": "task-4.2.1",
+    "type": "task",
+    "parent": "story-4.2",
+    "state": "open",
+    "title": "[TASK] Task 4.2.1: Backend Visibility Flag, Public Filtering & Edge Cache Invalidation",
+    "labels": ["type:task", "priority:p2", "status:ready", "area:backend", "area:frontend"],
+    "body": "### Task Description\nAdd a boolean visibility flag (`isVisible` / `is_visible`, defaulting to `true` for backward compatibility) to posts across JSON, SQLite, and PostgreSQL stores with idempotent schema migration. Filter disabled announcements out of all public read surfaces (`GET /api/posts`, `GET /api/posts/<id>`, `/posts/<id>`, and Vercel share preview/cache handlers in `api/post-preview.js` and `api/public-cache.js`), invalidate the posts read cache on visibility changes, and allow authenticated admins to toggle visibility via `POST /api/admin/posts`, `PUT /api/admin/posts/<id>`, or a dedicated `PATCH /api/admin/posts/<id>/visibility` endpoint without deleting the announcement.\n\n### Definition of Done\n- [ ] Failing backend integration & edge handler tests written first (Red)\n- [ ] All storage backends and public read surfaces filter hidden posts cleanly\n- [ ] Targeted unit/integration/packaging tests pass (Green)"
+  },
+  {
+    "key": "task-4.2.2",
+    "type": "task",
+    "parent": "story-4.2",
+    "state": "open",
+    "title": "[TASK] Task 4.2.2: Admin CMS Visibility Toggle, Badges & Filter",
+    "labels": ["type:task", "priority:p2", "status:ready", "area:frontend"],
+    "body": "### Task Description\nAdd an accessible RTL «تفعيل الظهور على المنصة» (`Visible` / `Hidden`) toggle in the announcement create/edit form, a one-click enable/disable action button on each post row in the Admin CMS list, clear visual status badges («ظاهر على المنصة» / «مخفي»), and a visibility filter so committee admins can temporarily hide or re-enable announcements while preserving their content and media links.\n\n### Definition of Done\n- [ ] Failing Vitest component tests written first (Red)\n- [ ] RTL accessible toggle, badges, and filter implemented in `PostsAdminPanel.jsx`\n- [ ] `npm run test:frontend:fast` passes (Green)"
+  },
+  {
+    "key": "story-4.3",
+    "type": "story",
+    "parent": "epic-4",
+    "state": "open",
+    "title": "[STORY] Story 4.3: Preserve Announcement Line Breaks & Paragraphs",
+    "labels": ["type:story", "priority:p1", "status:ready", "area:frontend", "area:backend"],
+    "body": "### User Story\nAs a committee editor and parent, I want multi-line announcements and paragraph spacing to be preserved exactly across saving, re-editing, and public display so structured notices remain easy to read.\n\n### Acceptance Criteria\n- [ ] Admin endpoints return full, unflattened, untruncated multi-line `summary` and `content`.\n- [ ] Both backend (`cms_security.py`) and frontend (`adminValidation.js`) sanitizers preserve intentional blank lines between paragraphs (`\\n\\n`, collapsing 3+ newlines to `\\n\\n`).\n- [ ] Re-opening a post in `PostsAdminPanel.jsx` loads full `content` and displays line breaks cleanly via `white-space: pre-line;`."
+  },
+  {
+    "key": "task-4.3.1",
+    "type": "task",
+    "parent": "story-4.3",
+    "state": "open",
+    "title": "[TASK] Task 4.3.1: Backend Admin Post Formatter & Sanitizer Paragraph Preservation",
+    "labels": ["type:task", "priority:p1", "status:ready", "area:backend", "area:security"],
+    "body": "### Task Description\nFix `GET /api/admin/posts` and `PUT /api/admin/posts/reorder` in `backend/app.py` so Admin CMS endpoints return full, unflattened, untruncated multi-line text in both `summary` and `content` (aligning `GET`/`POST`/`PUT`/`reorder` responses via an admin post formatter instead of running `_truncate_summary` on admin list payloads, while keeping public `GET /api/posts` lightweight with bounded `summary` and full multi-line `content`). Update `sanitize_plain_text(..., allow_newlines=True)` in `backend/cms_security.py` to preserve intentional empty lines between paragraphs (`\\n\\n`, collapsing 3+ consecutive newlines to `\\n\\n` and trimming leading/trailing blank lines) instead of stripping all blank lines via `if line`.\n\n### Definition of Done\n- [ ] Failing TDD unit & integration tests added for multi-line and paragraph blank-line round-trips (Red)\n- [ ] `backend/app.py` and `backend/cms_security.py` updated while preserving XSS safety\n- [ ] `npm run test:unit` and `npm run test:security` pass (Green)"
+  },
+  {
+    "key": "task-4.3.2",
+    "type": "task",
+    "parent": "story-4.3",
+    "state": "open",
+    "title": "[TASK] Task 4.3.2: Frontend Editor Content Hydration, Sanitizer & CSS Pre-Line",
+    "labels": ["type:task", "priority:p1", "status:ready", "area:frontend"],
+    "body": "### Task Description\nUpdate `buildPostFormState` in `frontend/src/components/admin/PostsAdminPanel.jsx` to prefer full multi-line `item?.content` before `item?.summary` so re-opening an announcement for editing never loads flattened or truncated text into the textarea. Update `sanitizeAdminText(..., { allowNewlines: true })` in `frontend/src/utils/adminValidation.js` to preserve single blank lines between paragraphs (`\\n\\n`, collapsing 3+ newlines to `\\n\\n` and trimming leading/trailing blank lines) instead of `.filter(Boolean)`. Render full multi-line text in the Admin CMS posts list (`PostsAdminPanel.jsx`) and add `white-space: pre-line;` to `.admin-item__desc` in `frontend/src/styles.css`.\n\n### Definition of Done\n- [ ] Failing Vitest tests in `frontend/src/__tests__/components/AdminView.test.jsx` verifying create -> reload/re-edit -> save -> display paragraph preservation (Red)\n- [ ] `PostsAdminPanel.jsx`, `adminValidation.js`, and `styles.css` updated\n- [ ] `npm run test:frontend:fast` passes (Green)"
+  }
+]
