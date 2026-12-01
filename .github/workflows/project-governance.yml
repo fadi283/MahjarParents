@@ -1,0 +1,165 @@
+name: Project & PR Governance
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+  issues:
+    types: [opened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-governance:
+    name: PR Governance
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    steps:
+      - name: Verify linked issue and auto-label changed areas
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const existingLabels = new Set((pr.labels || []).map((l) => l.name));
+
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: pr.number,
+              per_page: 100,
+            });
+
+            const areaLabels = new Set();
+            for (const file of files) {
+              const p = file.filename;
+              if (/^(backend\/|pytest\.ini$|Dockerfile$|Procfile$|render\.yaml$)/.test(p)) {
+                areaLabels.add("area:backend");
+              }
+              if (/^(frontend\/|api\/|vercel\.json$|netlify\.toml$)/.test(p)) {
+                areaLabels.add("area:frontend");
+              }
+              if (
+                /^backend\/.*security/.test(p) ||
+                p === "frontend/src/utils/adminValidation.js" ||
+                /^backend\/tests\/.*\/test_.*security/.test(p)
+              ) {
+                areaLabels.add("area:security");
+              }
+              if (
+                p === "backend/load_benchmark.py" ||
+                /^backend\/tests\/performance\//.test(p) ||
+                p === "backend/gunicorn.conf.py"
+              ) {
+                areaLabels.add("area:performance");
+              }
+              if (/^(\.github\/|\.githooks\/|scripts\/)/.test(p)) {
+                areaLabels.add("area:ci-cd");
+              }
+              if (/^(docs\/|.*\.md$)/.test(p)) {
+                areaLabels.add("area:docs");
+              }
+            }
+
+            const missingAreaLabels = [...areaLabels].filter(
+              (label) => !existingLabels.has(label)
+            );
+            if (missingAreaLabels.length > 0) {
+              try {
+                await github.rest.issues.addLabels({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: pr.number,
+                  labels: missingAreaLabels,
+                });
+                core.info(`Added PR area labels: ${missingAreaLabels.join(", ")}`);
+              } catch (err) {
+                core.warning(`Could not apply PR labels (for example on fork PRs): ${err.message}`);
+              }
+            }
+
+            const hasExemptLabel = existingLabels.has("no-issue");
+            const linkPattern =
+              /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)\s*:?\s*(?:#\d+|https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/issues\/\d+)/i;
+            const hasLinkedIssue = linkPattern.test(pr.body || "");
+
+            if (!hasExemptLabel && !hasLinkedIssue) {
+              core.setFailed(
+                "PR must reference a GitHub Issue (for example, `Closes #12`) in the PR description, or carry the `no-issue` label for trivial chores."
+              );
+            }
+
+  issue-auto-triage:
+    name: Issue Auto-Triage
+    if: github.event_name == 'issues'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Apply priority and area labels from Issue Form
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const issue = context.payload.issue;
+            const body = issue.body || "";
+            const existingLabels = new Set((issue.labels || []).map((l) => l.name));
+
+            const extractSection = (headingPattern) => {
+              const regex = new RegExp(
+                `^###\\s+(?:${headingPattern})\\s*\\n+([\\s\\S]*?)(?=\\n###\\s+|$)`,
+                "im"
+              );
+              const match = body.match(regex);
+              return match ? match[1].trim() : "";
+            };
+
+            const desired = new Set();
+
+            const prioritySection = extractSection("Priority|Severity");
+            const priorityMatch = prioritySection.match(/\b(P[0-3])\b/i);
+            if (priorityMatch) {
+              desired.add(`priority:${priorityMatch[1].toLowerCase()}`);
+            }
+
+            const areaSection = extractSection("Area|Affected Areas|Affected Area");
+            const areaText = areaSection.toLowerCase();
+            if (areaText.includes("fullstack")) {
+              desired.add("area:frontend");
+              desired.add("area:backend");
+            }
+            if (areaText.includes("frontend")) desired.add("area:frontend");
+            if (areaText.includes("backend")) desired.add("area:backend");
+            if (areaText.includes("security")) desired.add("area:security");
+            if (areaText.includes("performance")) desired.add("area:performance");
+            if (areaText.includes("ci-cd") || areaText.includes("devops/ci")) {
+              desired.add("area:ci-cd");
+            }
+            if (areaText.includes("docs")) desired.add("area:docs");
+
+            const toAdd = [...desired].filter((label) => !existingLabels.has(label));
+            if (toAdd.length > 0) {
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                labels: toAdd,
+              });
+              core.info(`Applied triage labels: ${toAdd.join(", ")}`);
+            }
+
+  add-to-project:
+    name: Add Item to GitHub Project
+    if: vars.GH_PROJECT_URL != ''
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Add issue or PR to GitHub Project v2
+        uses: actions/add-to-project@v1
+        with:
+          project-url: ${{ vars.GH_PROJECT_URL }}
+          github-token: ${{ secrets.PROJECT_AUTOMATION_TOKEN }}

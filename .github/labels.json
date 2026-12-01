@@ -1,0 +1,102 @@
+[
+  {
+    "name": "type:epic",
+    "color": "6f42c1",
+    "description": "Large product initiative spanning multiple user stories"
+  },
+  {
+    "name": "type:story",
+    "color": "1d76db",
+    "description": "Parent or committee admin user story with acceptance criteria"
+  },
+  {
+    "name": "type:task",
+    "color": "0e8a16",
+    "description": "Scoped engineering, refactoring, DevOps, or documentation task"
+  },
+  {
+    "name": "type:bug",
+    "color": "d73a4a",
+    "description": "Defect, regression, security issue, or CI/CD failure"
+  },
+  {
+    "name": "priority:p0",
+    "color": "b60205",
+    "description": "Critical urgency: outage, security breach, or broken production deploy"
+  },
+  {
+    "name": "priority:p1",
+    "color": "d93f0b",
+    "description": "High priority: core functionality impacted or major bug"
+  },
+  {
+    "name": "priority:p2",
+    "color": "fbca04",
+    "description": "Medium priority: planned sprint work or moderate defect"
+  },
+  {
+    "name": "priority:p3",
+    "color": "c5def5",
+    "description": "Low priority: nice-to-have improvement or minor cleanup"
+  },
+  {
+    "name": "status:triage",
+    "color": "ededed",
+    "description": "Needs initial review, prioritization, or parent Epic/Story linking"
+  },
+  {
+    "name": "status:ready",
+    "color": "0075ca",
+    "description": "Refined and ready to be picked up for implementation"
+  },
+  {
+    "name": "status:in-progress",
+    "color": "fef2c0",
+    "description": "Actively being implemented in a feature branch or PR"
+  },
+  {
+    "name": "status:blocked",
+    "color": "5319e7",
+    "description": "Blocked on another issue, external dependency, or decision"
+  },
+  {
+    "name": "area:frontend",
+    "color": "1d76db",
+    "description": "React 18 UI, Vite build, RTL layout, and client components"
+  },
+  {
+    "name": "area:backend",
+    "color": "006b75",
+    "description": "Flask API, Gunicorn, OpenCV media pipeline, and persistence stores"
+  },
+  {
+    "name": "area:security",
+    "color": "b60205",
+    "description": "Authentication, XSS sanitization, CORS, CSP, and rate limiting"
+  },
+  {
+    "name": "area:performance",
+    "color": "e99695",
+    "description": "Concurrency, caching, 512 MB RAM budget, and 500-user benchmarks"
+  },
+  {
+    "name": "area:ci-cd",
+    "color": "bfd4f2",
+    "description": "GitHub Actions workflows, hooks, packaging, and deploy automation"
+  },
+  {
+    "name": "area:docs",
+    "color": "0075ca",
+    "description": "Documentation, runbooks, templates, and developer guides"
+  },
+  {
+    "name": "ci-failure",
+    "color": "b60205",
+    "description": "Automatically tracked CI/CD pipeline failure on main or schedule"
+  },
+  {
+    "name": "no-issue",
+    "color": "cfd3d7",
+    "description": "Explicit exemption from PR-to-issue linking for trivial chores"
+  }
+]

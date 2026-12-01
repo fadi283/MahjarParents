@@ -1,0 +1,70 @@
+name: "Bug Report"
+description: "Report a defect, regression, security issue, or CI/CD failure."
+title: "[BUG] "
+labels: ["type:bug", "status:triage"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: "Bug Summary"
+      description: "A concise description of what is broken."
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: "Steps to Reproduce"
+      description: "Exact steps, URL, or API request needed to reproduce."
+      value: |
+        1. Navigate to / call '...'
+        2. Perform '...'
+        3. Observe error
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: "Expected Behavior"
+      description: "What should happen instead?"
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: "Actual Behavior & Logs"
+      description: "Include error messages, HTTP status, screenshots, or CI run URL."
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: "Area"
+      options:
+        - "frontend"
+        - "backend"
+        - "security"
+        - "performance"
+        - "ci-cd"
+        - "docs"
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: "Severity"
+      options:
+        - "P0 - Critical"
+        - "P1 - High"
+        - "P2 - Medium"
+        - "P3 - Low"
+      default: 1
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: "Environment"
+      description: "Browser, OS, storage backend (json/sqlite/postgres), or CI workflow."
+      placeholder: "Chrome Mobile / Render Free Tier / SQLite WAL"
+    validations:
+      required: false

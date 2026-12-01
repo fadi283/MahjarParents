@@ -1,0 +1,88 @@
+name: CI Failure Auto-Bug Tracker
+
+on:
+  workflow_run:
+    workflows: ["Mahjar Parents Free-Tier CI/CD"]
+    types: [completed]
+
+permissions:
+  issues: write
+
+jobs:
+  track-ci-status:
+    name: Track main & Scheduled CI Status
+    if: (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'schedule') && github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Open or update CI bug issue on failure, or comment on recovery
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const run = context.payload.workflow_run;
+            const conclusion = run.conclusion;
+
+            const { data: openCiBugs } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: "open",
+              labels: "type:bug,ci-failure",
+              per_page: 20,
+            });
+
+            if (conclusion === "failure") {
+              const details = [
+                `- **Workflow:** ${run.name}`,
+                `- **Event:** \`${run.event}\``,
+                `- **Branch:** \`${run.head_branch}\``,
+                `- **Commit:** \`${run.head_sha}\``,
+                `- **Run URL:** ${run.html_url}`,
+              ].join("\n");
+
+              if (openCiBugs.length > 0) {
+                const target = openCiBugs[0];
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: target.number,
+                  body: `### Repeated CI/CD Failure Detected\n\n${details}`,
+                });
+                core.info(`Updated existing CI failure bug #${target.number}`);
+              } else {
+                const { data: created } = await github.rest.issues.create({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  title: "[BUG] CI/CD failure on main",
+                  labels: ["type:bug", "ci-failure", "priority:p1", "area:ci-cd"],
+                  body: [
+                    "### Summary",
+                    "Automated CI/CD verification failed on `main`.",
+                    "",
+                    "### Run Details",
+                    details,
+                    "",
+                    "### Next Steps",
+                    "- Inspect failing job logs in the Run URL above.",
+                    "- Reproduce locally using the relevant targeted test tier in `AGENTS.md`.",
+                    "- Link the fix PR with `Closes #<this-issue>`.",
+                  ].join("\n"),
+                });
+                core.info(`Created CI failure bug #${created.number}`);
+              }
+            } else if (conclusion === "success" && openCiBugs.length > 0) {
+              for (const bug of openCiBugs) {
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: bug.number,
+                  body: [
+                    "### CI/CD Recovery Detected",
+                    "",
+                    `The workflow **${run.name}** passed on \`${run.head_branch}\`.`,
+                    `- **Commit:** \`${run.head_sha}\``,
+                    `- **Run URL:** ${run.html_url}`,
+                    "",
+                    "Please verify and close this issue if resolved.",
+                  ].join("\n"),
+                });
+              }
+            }
