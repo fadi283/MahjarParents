@@ -31,11 +31,20 @@ function extractInitialMediaUrls(item) {
   return urls.length > 0 ? urls : [''];
 }
 
-function buildPostFormState(item = null) {
+function resolvePostFullText(item = null) {
+  for (const candidate of [item?.content, item?.summary, item?.description]) {
+    if (typeof candidate === 'string' && candidate.trim().length > 0) {
+      return candidate;
+    }
+  }
+  return '';
+}
+
+export function buildPostFormState(item = null) {
   return {
     title: item?.title ?? '',
     category: item?.category ?? 'general',
-    summary: item?.summary ?? item?.content ?? item?.description ?? '',
+    summary: resolvePostFullText(item),
     eventDate: item?.eventDate ?? item?.event_date ?? '',
     imageUrl: item?.imageUrl ?? item?.image_url ?? '',
     mediaLinks: extractInitialMediaUrls(item),
@@ -544,7 +553,7 @@ export default function PostsAdminPanel({
                         <strong className="admin-item__title">{post.title}</strong>
                         <span className="admin-badge">{catLabel}</span>
                       </div>
-                      <p className="admin-item__desc">{post.summary}</p>
+                      <p className="admin-item__desc">{resolvePostFullText(post)}</p>
                       <div className="admin-item__meta">
                         {publishedAt && <span>النشر: {formatArabicDate(publishedAt)}</span>}
                         {eventDate && <span>موعد الفعالية: {formatArabicDate(eventDate)}</span>}
