@@ -308,6 +308,9 @@ class TestWSGIAndDeploymentArtifacts:
         assert vercel["outputDirectory"] == "frontend/dist"
         public_cache_fn = vercel.get("functions", {}).get("api/public-cache.js", {})
         assert 30 <= int(public_cache_fn.get("maxDuration", 0)) <= 300
+        post_preview_fn = vercel.get("functions", {}).get("api/post-preview.js", {})
+        assert post_preview_fn.get("includeFiles") == "frontend/dist/index.html"
+        assert 30 <= int(post_preview_fn.get("maxDuration", 0)) <= 300
         rewrites = vercel.get("rewrites", [])
         post_rewrite_idx = next(
             (
@@ -395,4 +398,87 @@ class TestWSGIAndDeploymentArtifacts:
 
         fe_env_example = (PROJECT_ROOT / "frontend" / ".env.example").read_text(encoding="utf-8")
         assert "VITE_API_BASE_URL" in fe_env_example
+
+
+@pytest.mark.unit
+class TestPostgresCMSStoreResilience:
+    """Unit tests for PostgresCMSStore cold-start / scale-to-zero connection retries."""
+
+    def test_postgres_store_retries_transient_connect_errors_on_init_and_tx(self, tmp_path):
+        db_file = tmp_path / "neon_retry.sqlite3"
+        attempts = {"count": 0}
+
+        class OperationalError(Exception):
+            pass
+
+        class _CompatCursor:
+            def __init__(self, inner):
+                self._inner = inner
+
+            @property
+            def description(self):
+                return self._inner.description
+
+            def fetchone(self):
+                row = self._inner.fetchone()
+                return dict(row) if row is not None else None
+
+            def fetchall(self):
+                return [dict(r) for r in self._inner.fetchall()]
+
+        class _CompatConn:
+            def __init__(self):
+                self._conn = sqlite3.connect(db_file, check_same_thread=False)
+                self._conn.row_factory = sqlite3.Row
+                self.closed = False
+                self.broken = False
+
+            def execute(self, sql, params=None):
+                adapted = (
+                    sql.replace("%s", "?")
+                    .replace(
+                        "TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+                        "TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP",
+                    )
+                    .replace("BYTEA", "BLOB")
+                )
+                norm_params = tuple(
+                    int(p) if isinstance(p, bool) else p for p in (params or ())
+                )
+                cur = self._conn.execute(adapted, norm_params)
+                return _CompatCursor(cur)
+
+            def commit(self):
+                self._conn.commit()
+
+            def rollback(self):
+                self._conn.rollback()
+
+            def close(self):
+                self.closed = True
+                self._conn.close()
+
+        def flaky_connect(_url):
+            attempts["count"] += 1
+            if attempts["count"] in (1, 3):
+                raise OperationalError("server closed the connection unexpectedly")
+            return _CompatConn()
+
+        store = cms_store.PostgresCMSStore(
+            backend_app.DEFAULT_COMMITTEE_MEMBERS,
+            backend_app.DEFAULT_POSTS,
+            cms_store.DEFAULT_GOOGLE_FORMS,
+            database_url="postgresql://user:pass@ep-test.neon.tech/neondb?sslmode=require",
+            connect_fn=flaky_connect,
+            connect_retry_delays=(0.0, 0.0),
+        )
+        try:
+            assert attempts["count"] == 2
+            # Force connection closed so _run_in_tx must reconnect and hit transient error #3
+            store._conn.close()
+            posts = store.list_posts()
+            assert len(posts) == len(backend_app.DEFAULT_POSTS)
+            assert attempts["count"] == 4
+        finally:
+            store.close()
 

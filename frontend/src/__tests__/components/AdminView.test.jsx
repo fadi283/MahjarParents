@@ -453,6 +453,55 @@ test('createAdminApiClient manages login, Bearer token storage, session checks, 
   assert.equal(storage.getItem(ADMIN_TOKEN_STORAGE_KEY), null, 'logout must clear stored token');
 });
 
+test('createAdminApiClient retries transient 502/503/504/network errors on safe GET and login, never on 401/500/mutations', async () => {
+  const storage = createMemoryStorage({ [ADMIN_TOKEN_STORAGE_KEY]: 'tok-123' });
+  let postsAttempts = 0;
+  let loginAttempts = 0;
+  let createAttempts = 0;
+
+  const mockFetch = async (url, options = {}) => {
+    if (url === '/api/admin/posts' && options.method === 'GET') {
+      postsAttempts += 1;
+      if (postsAttempts === 1) throw new TypeError('network down');
+      if (postsAttempts === 2) return makeMockResponse(503, { error: 'starting' });
+      return makeMockResponse(200, [{ id: 1, title: 'منشور' }]);
+    }
+    if (url === '/api/admin/auth/login') {
+      loginAttempts += 1;
+      if (loginAttempts === 1) return makeMockResponse(502, { error: 'bad gateway' });
+      return makeMockResponse(200, { authenticated: true, username: 'admin', token: 'new-tok' });
+    }
+    if (url === '/api/admin/posts' && options.method === 'POST') {
+      createAttempts += 1;
+      return makeMockResponse(503, { error: 'unavailable' });
+    }
+    if (url === '/api/admin/committee' && options.method === 'GET') {
+      return makeMockResponse(500, { error: 'server error' });
+    }
+    return makeMockResponse(200, {});
+  };
+
+  const api = createAdminApiClient({
+    fetchImpl: mockFetch,
+    storage,
+    retryDelaysMs: [1, 1],
+    sleepImpl: async () => {},
+  });
+
+  const posts = await api.listPosts();
+  assert.equal(postsAttempts, 3);
+  assert.equal(posts.length, 1);
+
+  const loginRes = await api.login('admin', 'secret');
+  assert.equal(loginAttempts, 2);
+  assert.equal(loginRes.token, 'new-tok');
+
+  await assert.rejects(() => api.createPost({ title: 'اختبار' }), (err) => err.status === 503);
+  assert.equal(createAttempts, 1, 'POST mutations must not be retried');
+
+  await assert.rejects(() => api.listCommittee(), (err) => err.status === 500);
+});
+
 test('createAdminApiClient calls exact Flask CRUD and image upload endpoints', async () => {
   const calls = [];
   const storage = createMemoryStorage({ [ADMIN_TOKEN_STORAGE_KEY]: 'tok-abc' });

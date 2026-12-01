@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import AnnouncementsFeed from './components/AnnouncementsFeed.jsx';
 import CommitteeDirectory from './components/CommitteeDirectory.jsx';
 import EngagementSection from './components/EngagementSection.jsx';
@@ -9,7 +9,12 @@ import { defaultCommitteeMembers } from './data/committeeMembers.js';
 import { defaultEngagementForms } from './data/engagementForms.js';
 import { API_BASE_URL } from './utils/apiConfig.js';
 import { applyDocumentMetaForPost } from './utils/documentMeta.js';
-import { hydratePublicData } from './utils/publicApi.js';
+import {
+  DEFAULT_HYDRATE_RETRY_DELAYS_MS,
+  hydratePublicData,
+  readCachedPublicSnapshot,
+  writeCachedPublicSnapshot,
+} from './utils/publicApi.js';
 import { enforceDocumentRtl, RTL_ROOT_ATTRIBUTES } from './utils/rtlLayout.js';
 import { parsePostIdFromLocation } from './utils/whatsappShare.js';
 import './styles.css';
@@ -81,28 +86,56 @@ export default function App({
         ? 'announcements'
         : resolvePageFromLocation()
   );
-  const [liveMembers, setLiveMembers] = useState(members);
-  const [livePosts, setLivePosts] = useState(posts);
-  const [liveForms, setLiveForms] = useState(forms);
-  const [postsHydrating, setPostsHydrating] = useState(
-    () => posts === defaultAnnouncementsPosts && typeof fetch === 'function'
+  const isBrowser = typeof window !== 'undefined';
+  const usesDefaultMembers = members === defaultCommitteeMembers;
+  const usesDefaultPosts = posts === defaultAnnouncementsPosts;
+  const usesDefaultForms = forms === defaultEngagementForms;
+  const requiresRemoteBootstrap =
+    isBrowser &&
+    Boolean(API_BASE_URL) &&
+    (usesDefaultMembers || usesDefaultPosts || usesDefaultForms);
+
+  const [initialSnapshot] = useState(() =>
+    isBrowser && (usesDefaultMembers || usesDefaultPosts || usesDefaultForms)
+      ? readCachedPublicSnapshot({ apiBaseUrl: API_BASE_URL })
+      : null
   );
+
+  const [liveMembers, setLiveMembers] = useState(() =>
+    usesDefaultMembers && initialSnapshot?.committee
+      ? initialSnapshot.committee
+      : members
+  );
+  const [livePosts, setLivePosts] = useState(() =>
+    usesDefaultPosts && initialSnapshot?.posts ? initialSnapshot.posts : posts
+  );
+  const [liveForms, setLiveForms] = useState(() =>
+    usesDefaultForms && initialSnapshot?.forms ? initialSnapshot.forms : forms
+  );
+  const [postsHydrating, setPostsHydrating] = useState(
+    () => usesDefaultPosts && typeof fetch === 'function'
+  );
+  const [publicHydrationStatus, setPublicHydrationStatus] = useState(() =>
+    requiresRemoteBootstrap && !initialSnapshot ? 'loading' : 'ready'
+  );
+  const [retryAttempt, setRetryAttempt] = useState(0);
+  const liveHydratedRef = useRef(false);
+  const isFirstPropSyncRef = useRef(true);
+  const hasSnapshotRef = useRef(Boolean(initialSnapshot));
 
   useEffect(() => {
     enforceDocumentRtl();
   }, []);
 
   useEffect(() => {
+    if (isFirstPropSyncRef.current) {
+      isFirstPropSyncRef.current = false;
+      return;
+    }
     setLiveMembers(members);
-  }, [members]);
-
-  useEffect(() => {
     setLivePosts(posts);
-  }, [posts]);
-
-  useEffect(() => {
     setLiveForms(forms);
-  }, [forms]);
+  }, [members, posts, forms]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -128,56 +161,111 @@ export default function App({
 
   useEffect(() => {
     if (typeof fetch !== 'function') return undefined;
-    const usesDefaultMembers = members === defaultCommitteeMembers;
-    const usesDefaultPosts = posts === defaultAnnouncementsPosts;
-    const usesDefaultForms = forms === defaultEngagementForms;
     if (!usesDefaultMembers && !usesDefaultPosts && !usesDefaultForms) return undefined;
 
     let cancelled = false;
+    if (requiresRemoteBootstrap && !hasSnapshotRef.current && !liveHydratedRef.current) {
+      setPublicHydrationStatus('loading');
+    }
+    if (usesDefaultPosts) {
+      setPostsHydrating(true);
+    }
+
+    const applyHydratedResult = ({
+      members: fetchedMembers,
+      posts: fetchedPosts,
+      forms: fetchedForms,
+      singlePost: fetchedSinglePost,
+    }) => {
+      if (cancelled) return;
+      if (Array.isArray(fetchedMembers)) {
+        setLiveMembers(fetchedMembers);
+      }
+      if (Array.isArray(fetchedPosts)) {
+        const mergedPosts =
+          fetchedSinglePost &&
+          typeof fetchedSinglePost === 'object' &&
+          fetchedSinglePost.id !== undefined &&
+          !fetchedPosts.some((p) => String(p?.id) === String(fetchedSinglePost.id))
+            ? [fetchedSinglePost, ...fetchedPosts]
+            : fetchedPosts;
+        setLivePosts(mergedPosts);
+      } else if (
+        fetchedSinglePost &&
+        typeof fetchedSinglePost === 'object' &&
+        fetchedSinglePost.id !== undefined
+      ) {
+        setLivePosts((prev) =>
+          prev.some((p) => String(p?.id) === String(fetchedSinglePost.id))
+            ? prev
+            : [fetchedSinglePost, ...prev]
+        );
+      }
+      if (Array.isArray(fetchedForms)) {
+        setLiveForms(fetchedForms);
+      }
+      if (
+        Array.isArray(fetchedMembers) ||
+        Array.isArray(fetchedPosts) ||
+        Array.isArray(fetchedForms) ||
+        (fetchedSinglePost && typeof fetchedSinglePost === 'object')
+      ) {
+        setPublicHydrationStatus('ready');
+      }
+      if (
+        Array.isArray(fetchedMembers) &&
+        Array.isArray(fetchedPosts) &&
+        Array.isArray(fetchedForms)
+      ) {
+        hasSnapshotRef.current = true;
+        writeCachedPublicSnapshot(
+          {
+            committee: fetchedMembers,
+            posts: fetchedPosts,
+            forms: fetchedForms,
+          },
+          { apiBaseUrl: API_BASE_URL }
+        );
+      }
+    };
+
     async function hydratePublicContent() {
       try {
-        const {
-          members: fetchedMembers,
-          posts: fetchedPosts,
-          forms: fetchedForms,
-          singlePost: fetchedSinglePost,
-        } = await hydratePublicData({
+        const result = await hydratePublicData({
           fetchImpl: fetch,
           apiBaseUrl: API_BASE_URL,
           needMembers: usesDefaultMembers,
           needPosts: usesDefaultPosts,
           needForms: usesDefaultForms,
           activePostId,
+          retryDelaysMs: DEFAULT_HYDRATE_RETRY_DELAYS_MS,
+          onPartialData: applyHydratedResult,
+          isCancelled: () => cancelled,
         });
         if (cancelled) return;
-        if (Array.isArray(fetchedMembers)) {
-          setLiveMembers(fetchedMembers);
-        }
-        if (Array.isArray(fetchedPosts)) {
-          const mergedPosts =
-            fetchedSinglePost &&
-            typeof fetchedSinglePost === 'object' &&
-            fetchedSinglePost.id !== undefined &&
-            !fetchedPosts.some((p) => String(p?.id) === String(fetchedSinglePost.id))
-              ? [fetchedSinglePost, ...fetchedPosts]
-              : fetchedPosts;
-          setLivePosts(mergedPosts);
+        applyHydratedResult(result);
+
+        const missingRequired =
+          (usesDefaultMembers && !Array.isArray(result.members)) ||
+          (usesDefaultPosts && !Array.isArray(result.posts)) ||
+          (usesDefaultForms && !Array.isArray(result.forms));
+
+        if (!missingRequired) {
+          liveHydratedRef.current = true;
+          setPublicHydrationStatus('ready');
         } else if (
-          fetchedSinglePost &&
-          typeof fetchedSinglePost === 'object' &&
-          fetchedSinglePost.id !== undefined
+          requiresRemoteBootstrap &&
+          !hasSnapshotRef.current &&
+          !Array.isArray(result.members) &&
+          !Array.isArray(result.posts) &&
+          !Array.isArray(result.forms)
         ) {
-          setLivePosts((prev) =>
-            prev.some((p) => String(p?.id) === String(fetchedSinglePost.id))
-              ? prev
-              : [fetchedSinglePost, ...prev]
-          );
-        }
-        if (Array.isArray(fetchedForms)) {
-          setLiveForms(fetchedForms);
+          setPublicHydrationStatus('error');
         }
       } catch {
-        // Keep bundled fallback data when backend API is unavailable
+        if (!cancelled && requiresRemoteBootstrap && !hasSnapshotRef.current) {
+          setPublicHydrationStatus('error');
+        }
       } finally {
         if (!cancelled) {
           setPostsHydrating(false);
@@ -189,7 +277,37 @@ export default function App({
     return () => {
       cancelled = true;
     };
-  }, [members, posts, forms, activePostId]);
+  }, [
+    usesDefaultMembers,
+    usesDefaultPosts,
+    usesDefaultForms,
+    requiresRemoteBootstrap,
+    activePostId,
+    retryAttempt,
+  ]);
+
+  useEffect(() => {
+    if (!isBrowser || !requiresRemoteBootstrap) return undefined;
+
+    const triggerRecovery = () => {
+      if (liveHydratedRef.current) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+      setRetryAttempt((prev) => prev + 1);
+    };
+
+    window.addEventListener('online', triggerRecovery);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', triggerRecovery);
+    }
+    return () => {
+      window.removeEventListener('online', triggerRecovery);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', triggerRecovery);
+      }
+    };
+  }, [isBrowser, requiresRemoteBootstrap]);
 
   const navigateTo = (nextView) => {
     setView(nextView);
@@ -247,16 +365,46 @@ export default function App({
     applyDocumentMetaForPost(activePost, { baseUrl: shareBaseUrl });
   }, [activePost, shareBaseUrl]);
 
-  const handleAdminDataChanged = useCallback((nextData) => {
-    if (Array.isArray(nextData?.committee)) {
-      setLiveMembers(nextData.committee);
-    }
-    if (Array.isArray(nextData?.posts)) {
-      setLivePosts(nextData.posts);
-    }
-    if (Array.isArray(nextData?.forms)) {
-      setLiveForms(nextData.forms);
-    }
+  const handleAdminDataChanged = useCallback(
+    (nextData) => {
+      const nextCommittee = Array.isArray(nextData?.committee)
+        ? nextData.committee
+        : liveMembers;
+      const nextPosts = Array.isArray(nextData?.posts)
+        ? nextData.posts
+        : livePosts;
+      const nextForms = Array.isArray(nextData?.forms)
+        ? nextData.forms
+        : liveForms;
+
+      if (Array.isArray(nextData?.committee)) {
+        setLiveMembers(nextData.committee);
+      }
+      if (Array.isArray(nextData?.posts)) {
+        setLivePosts(nextData.posts);
+      }
+      if (Array.isArray(nextData?.forms)) {
+        setLiveForms(nextData.forms);
+      }
+      liveHydratedRef.current = true;
+      hasSnapshotRef.current = true;
+      setPublicHydrationStatus('ready');
+      writeCachedPublicSnapshot(
+        {
+          committee: nextCommittee,
+          posts: nextPosts,
+          forms: nextForms,
+        },
+        { apiBaseUrl: API_BASE_URL }
+      );
+    },
+    [liveMembers, livePosts, liveForms]
+  );
+
+  const handleManualRetry = useCallback(() => {
+    setPublicHydrationStatus('loading');
+    setPostsHydrating(true);
+    setRetryAttempt((prev) => prev + 1);
   }, []);
 
   return (
@@ -299,6 +447,22 @@ export default function App({
             onDataChanged={handleAdminDataChanged}
             {...adminProps}
           />
+        ) : publicHydrationStatus === 'loading' ? (
+          <section className="public-hydration-status" role="status" aria-live="polite" dir="rtl">
+            <p>جاري تحميل بيانات المنصة والروابط، يرجى الانتظار لحظات...</p>
+          </section>
+        ) : publicHydrationStatus === 'error' ? (
+          <section className="public-hydration-status" role="status" aria-live="polite" dir="rtl">
+            <p>تعذر تحميل بيانات المنصة حالياً بسبب بطء استجابة الخادم.</p>
+            <button
+              type="button"
+              className="public-hydration-status__retry-btn"
+              style={{ minHeight: '44px', minWidth: '44px' }}
+              onClick={handleManualRetry}
+            >
+              إعادة المحاولة
+            </button>
+          </section>
         ) : (
           <>
             {page === 'announcements' && (

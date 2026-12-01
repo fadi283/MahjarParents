@@ -16,6 +16,15 @@ const YOUTUBE_HOSTS = new Set([
 ]);
 const UNSAFE_URL_RE = /[\s\x00-\x1f\x7f<>"']/;
 const LOCALHOST_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+const PREVIEW_CDN_CACHE_CONTROL =
+  'public, s-maxage=60, stale-while-revalidate=604800, stale-if-error=604800';
+const PREVIEW_BROWSER_CACHE_CONTROL =
+  'public, max-age=0, s-maxage=60, stale-while-revalidate=604800, stale-if-error=604800';
+const DEFAULT_PREVIEW_TIMEOUT_MS = 20000;
+const DEFAULT_PREVIEW_RETRY_DELAYS_MS = [1200, 2500, 4000];
+const RETRYABLE_PREVIEW_STATUSES = new Set([
+  408, 429, 502, 503, 504, 520, 521, 522, 523, 524,
+]);
 
 const EXISTING_HEAD_META_PATTERNS = [
   /<title\b[^>]*>[\s\S]*?<\/title>/gi,
@@ -395,18 +404,117 @@ async function defaultLoadTemplateHtml(siteOrigin, fetchImpl) {
   return `<!DOCTYPE html><html lang="ar" dir="rtl"><head><title>${SITE_NAME}</title></head><body><div id="root"></div></body></html>`;
 }
 
-function applySecurityHeaders(res, cacheControlValue) {
+function applySecurityHeaders(res, cacheControlValue, { cdnCacheControl = '' } = {}) {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Cache-Control', cacheControlValue);
+  if (cdnCacheControl) {
+    res.setHeader('CDN-Cache-Control', cdnCacheControl);
+    res.setHeader('Vercel-CDN-Cache-Control', cdnCacheControl);
+  }
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+}
+
+function isAbortLikeError(err) {
+  return Boolean(
+    err && (err.name === 'AbortError' || err.name === 'TimeoutError')
+  );
+}
+
+function defaultPreviewSleep(ms, signal) {
+  if (ms <= 0 || signal?.aborted) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let onAbort = null;
+    const timer = setTimeout(() => {
+      if (signal && onAbort) {
+        signal.removeEventListener('abort', onAbort);
+      }
+      resolve();
+    }, ms);
+    if (signal && typeof signal.addEventListener === 'function') {
+      onAbort = () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+  });
+}
+
+async function fetchPostWithRetry(
+  fetchImpl,
+  apiUrl,
+  {
+    signal,
+    deadlineMs,
+    retryDelaysMs = DEFAULT_PREVIEW_RETRY_DELAYS_MS,
+    sleepImpl = null,
+    nowImpl = Date.now,
+  } = {}
+) {
+  const delays = Array.isArray(retryDelaysMs) ? retryDelaysMs : [];
+  for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+    let shouldRetry = false;
+    try {
+      const apiResp = await fetchImpl(apiUrl, {
+        signal,
+        headers: { Accept: 'application/json' },
+      });
+      if (apiResp && apiResp.ok) {
+        return apiResp;
+      }
+      const status = Number(apiResp?.status || 0);
+      if (
+        !apiResp ||
+        !RETRYABLE_PREVIEW_STATUSES.has(status) ||
+        signal?.aborted ||
+        attempt >= delays.length
+      ) {
+        return apiResp;
+      }
+      shouldRetry = true;
+    } catch (err) {
+      if (
+        isAbortLikeError(err) ||
+        signal?.aborted ||
+        attempt >= delays.length
+      ) {
+        throw err;
+      }
+      shouldRetry = true;
+    }
+
+    if (shouldRetry) {
+      const remainingMs = deadlineMs - nowImpl();
+      if (remainingMs <= 500) {
+        return null;
+      }
+      const waitMs = Math.min(delays[attempt], Math.max(0, remainingMs - 500));
+      if (typeof sleepImpl === 'function') {
+        await sleepImpl(waitMs, signal);
+      } else {
+        await defaultPreviewSleep(waitMs, signal);
+      }
+      if (signal?.aborted) {
+        return null;
+      }
+    }
+  }
+  return null;
 }
 
 function createPostPreviewHandler({
   fetchImpl = typeof fetch === 'function' ? fetch : null,
   loadTemplateHtml = null,
   apiBaseUrlOverride = null,
+  timeoutMs = DEFAULT_PREVIEW_TIMEOUT_MS,
+  retryDelaysMs = DEFAULT_PREVIEW_RETRY_DELAYS_MS,
+  sleepImpl = null,
+  nowImpl = Date.now,
 } = {}) {
   return async function postPreviewHandler(req, res) {
     const siteOrigin = resolveSiteOrigin(req);
@@ -431,12 +539,16 @@ function createPostPreviewHandler({
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
+    const deadlineMs = nowImpl() + timeoutMs;
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const apiUrl = `${resolvedApiBase}/api/posts/${encodeURIComponent(postId)}`;
-      const apiResp = await fetchImpl(apiUrl, {
+      const apiResp = await fetchPostWithRetry(fetchImpl, apiUrl, {
         signal: controller.signal,
-        headers: { Accept: 'application/json' },
+        deadlineMs,
+        retryDelaysMs,
+        sleepImpl,
+        nowImpl,
       });
       if (!apiResp || !apiResp.ok) {
         applySecurityHeaders(res, 'no-cache');
@@ -453,7 +565,9 @@ function createPostPreviewHandler({
         siteOrigin,
         apiBaseUrl: resolvedApiBase,
       });
-      applySecurityHeaders(res, 'public, s-maxage=60, stale-while-revalidate=300');
+      applySecurityHeaders(res, PREVIEW_BROWSER_CACHE_CONTROL, {
+        cdnCacheControl: PREVIEW_CDN_CACHE_CONTROL,
+      });
       return res.status(200).send(rendered);
     } catch {
       applySecurityHeaders(res, 'no-cache');
@@ -469,5 +583,7 @@ defaultHandler.buildPostPreviewHtml = buildPostPreviewHtml;
 defaultHandler.resolvePreviewImageUrl = resolvePreviewImageUrl;
 defaultHandler.resolveSiteOrigin = resolveSiteOrigin;
 defaultHandler.createPostPreviewHandler = createPostPreviewHandler;
+defaultHandler.PREVIEW_CDN_CACHE_CONTROL = PREVIEW_CDN_CACHE_CONTROL;
+defaultHandler.PREVIEW_BROWSER_CACHE_CONTROL = PREVIEW_BROWSER_CACHE_CONTROL;
 
 module.exports = defaultHandler;

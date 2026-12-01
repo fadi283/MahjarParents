@@ -9,6 +9,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import threading
+import time
 from typing import Any, Callable
 from urllib.parse import unquote, urlsplit
 
@@ -1466,6 +1467,8 @@ def _parse_sqlite_database_url(database_url: str) -> str:
 class PostgresCMSStore:
     """Thread-safe PostgreSQL CMS and media-asset store for persistent zero-cost hosting (e.g. Neon)."""
 
+    DEFAULT_CONNECT_RETRY_DELAYS = (0.5, 1.5)
+
     def __init__(
         self,
         default_committee: list[dict[str, Any]],
@@ -1474,6 +1477,7 @@ class PostgresCMSStore:
         *,
         database_url: str,
         connect_fn: Callable[[str], Any] | None = None,
+        connect_retry_delays: tuple[float, ...] | None = None,
     ):
         cleaned_url = _normalize_postgres_url(database_url or "")
         if not _is_postgres_database_url(cleaned_url):
@@ -1483,7 +1487,12 @@ class PostgresCMSStore:
         self._lock = threading.RLock()
         self._database_url = cleaned_url
         self._connect_fn = connect_fn
-        self._conn = self._open_connection()
+        self._connect_retry_delays = (
+            self.DEFAULT_CONNECT_RETRY_DELAYS
+            if connect_retry_delays is None
+            else tuple(connect_retry_delays)
+        )
+        self._conn = self._open_connection_with_retry()
         self._initialize_schema_and_seed(
             default_committee,
             default_posts,
@@ -1505,12 +1514,24 @@ class PostgresCMSStore:
             self._database_url,
             row_factory=dict_row,
             prepare_threshold=None,
-            connect_timeout=10,
+            connect_timeout=15,
             keepalives=1,
             keepalives_idle=30,
             keepalives_interval=10,
             keepalives_count=3,
         )
+
+    def _open_connection_with_retry(self) -> Any:
+        delays = self._connect_retry_delays
+        for attempt in range(len(delays) + 1):
+            try:
+                return self._open_connection()
+            except Exception as exc:
+                if attempt >= len(delays) or not self._is_transient_connection_error(exc, None):
+                    raise
+                delay = delays[attempt]
+                if delay > 0:
+                    time.sleep(delay)
 
     @staticmethod
     def _is_transient_connection_error(exc: Exception, conn: Any) -> bool:
@@ -1540,24 +1561,26 @@ class PostgresCMSStore:
         with self._lock:
             last_exc: Exception | None = None
             for attempt in range(2):
-                if self._conn is None or getattr(self._conn, "closed", False):
-                    self._conn = self._open_connection()
                 conn = self._conn
                 try:
+                    if conn is None or getattr(conn, "closed", False):
+                        conn = self._open_connection_with_retry()
+                        self._conn = conn
                     result = fn(conn)
                     if hasattr(conn, "commit"):
                         conn.commit()
                     return result
                 except Exception as exc:
                     try:
-                        if hasattr(conn, "rollback"):
+                        if conn is not None and hasattr(conn, "rollback"):
                             conn.rollback()
                     except Exception:
                         pass
                     if attempt == 0 and self._is_transient_connection_error(exc, conn):
                         last_exc = exc
                         try:
-                            conn.close()
+                            if conn is not None:
+                                conn.close()
                         except Exception:
                             pass
                         self._conn = None

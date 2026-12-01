@@ -365,3 +365,76 @@ test('Vercel post-preview function injects post OG/Twitter metadata, escapes XSS
   assert.equal(badIdRes.statusCode, 200);
   assert.equal(badIdRes.body, SAMPLE_HTML_TEMPLATE);
 });
+
+test('createPostPreviewHandler retries transient cold-start errors and sets 7-day CDN SWR/stale-if-error headers', async () => {
+  const { createPostPreviewHandler } = postPreviewHandler;
+  const makeRes = () => {
+    const headers = {};
+    let body = '';
+    return {
+      statusCode: 200,
+      headers,
+      get body() {
+        return body;
+      },
+      setHeader(k, v) {
+        headers[k.toLowerCase()] = v;
+      },
+      status(code) {
+        this.statusCode = code;
+        return this;
+      },
+      send(text) {
+        body = text;
+        return this;
+      },
+    };
+  };
+
+  let attempts = 0;
+  const handler = createPostPreviewHandler({
+    apiBaseUrlOverride: 'https://mahjar-api.onrender.com',
+    loadTemplateHtml: async () => SAMPLE_HTML_TEMPLATE,
+    retryDelaysMs: [1, 1, 1],
+    sleepImpl: async () => {},
+    fetchImpl: async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        const netErr = new TypeError('fetch failed');
+        throw netErr;
+      }
+      if (attempts === 2) {
+        return { ok: false, status: 503 };
+      }
+      if (attempts === 3) {
+        return { ok: false, status: 502 };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: 102,
+          title: 'فعالية يوم التراث',
+          summary: 'برنامج اليوم التراثي الكامل.',
+          imageUrl: '',
+        }),
+      };
+    },
+  });
+
+  const res = makeRes();
+  await handler(
+    {
+      query: { id: '102' },
+      headers: { host: 'mahjar.vercel.app', 'x-forwarded-proto': 'https' },
+    },
+    res
+  );
+  assert.equal(attempts, 4);
+  assert.equal(res.statusCode, 200);
+  assert.ok(res.body.includes('property="og:title" content="فعالية يوم التراث"'));
+  assert.match(res.headers['cache-control'] || '', /stale-while-revalidate=604800/);
+  assert.match(res.headers['cache-control'] || '', /stale-if-error=604800/);
+  assert.match(res.headers['cdn-cache-control'] || '', /stale-while-revalidate=604800/);
+  assert.match(res.headers['vercel-cdn-cache-control'] || '', /stale-if-error=604800/);
+});

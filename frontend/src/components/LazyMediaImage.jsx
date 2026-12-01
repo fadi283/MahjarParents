@@ -1,6 +1,20 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { API_BASE_URL, resolveMediaUrl } from '../utils/apiConfig.js';
 import { sanitizeImageUrl } from '../utils/mediaEmbeds.js';
+
+export const MEDIA_RETRY_DELAYS_MS = [2000, 4000, 7000, 12000, 18000];
+
+export function buildMediaRetrySrc(resolvedSrc, retryAttempt = 0) {
+  if (typeof resolvedSrc !== 'string' || !resolvedSrc) return '';
+  if (!Number.isInteger(retryAttempt) || retryAttempt <= 0) {
+    return resolvedSrc;
+  }
+  if (!resolvedSrc.includes('/api/media/images/')) {
+    return resolvedSrc;
+  }
+  const separator = resolvedSrc.includes('?') ? '&' : '?';
+  return `${resolvedSrc}${separator}retry=${retryAttempt}`;
+}
 
 export default function LazyMediaImage({
   src,
@@ -13,8 +27,42 @@ export default function LazyMediaImage({
   apiBaseUrl = API_BASE_URL,
 }) {
   const safeSrc = sanitizeImageUrl(src);
+  const resolvedSrc = safeSrc ? resolveMediaUrl(safeSrc, apiBaseUrl) : '';
+  const isBackendMedia = Boolean(safeSrc && safeSrc.startsWith('/api/media/'));
+  const [retryCount, setRetryCount] = useState(0);
+  const retryTimerRef = useRef(null);
+
+  useEffect(() => {
+    setRetryCount(0);
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+    return () => {
+      if (retryTimerRef.current) {
+        clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+    };
+  }, [resolvedSrc]);
+
   if (!safeSrc) return null;
-  const resolvedSrc = resolveMediaUrl(safeSrc, apiBaseUrl);
+
+  const currentSrc = buildMediaRetrySrc(resolvedSrc, retryCount);
+
+  const handleImageError = () => {
+    if (!isBackendMedia || retryCount >= MEDIA_RETRY_DELAYS_MS.length) {
+      return;
+    }
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+    }
+    const delayMs = MEDIA_RETRY_DELAYS_MS[retryCount];
+    retryTimerRef.current = setTimeout(() => {
+      retryTimerRef.current = null;
+      setRetryCount((prev) => prev + 1);
+    }, delayMs);
+  };
 
   const trimmedCaption = typeof caption === 'string' ? caption.trim() : '';
   const imgClassName = ['lazy-media-image__img', className]
@@ -23,13 +71,14 @@ export default function LazyMediaImage({
 
   const imgElement = (
     <img
-      src={resolvedSrc}
+      src={currentSrc}
       alt={alt}
       loading="lazy"
       decoding="async"
       className={imgClassName}
       width={width}
       height={height}
+      onError={isBackendMedia ? handleImageError : undefined}
     />
   );
 

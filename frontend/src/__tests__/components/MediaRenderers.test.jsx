@@ -10,7 +10,7 @@ import {
   resolveExternalMediaEmbed,
   sanitizeImageUrl,
 } from '../../utils/mediaEmbeds.js';
-import LazyMediaImage from '../../components/LazyMediaImage.jsx';
+import LazyMediaImage, { buildMediaRetrySrc } from '../../components/LazyMediaImage.jsx';
 import ExternalMediaEmbed from '../../components/ExternalMediaEmbed.jsx';
 import PostMediaGallery from '../../components/PostMediaGallery.jsx';
 import PostDetailView from '../../components/PostDetailView.jsx';
@@ -232,6 +232,25 @@ test('LazyMediaImage renders lazy-loaded image, optional figcaption, and rejects
     const emptyHtml = renderToStaticMarkup(<LazyMediaImage src={unsafe} alt="bad" />);
     assert.equal(emptyHtml, '', `Unsafe src (${unsafe}) must render empty markup`);
   }
+});
+
+test('buildMediaRetrySrc appends retry parameter only to /api/media/images URLs when retrying', () => {
+  assert.equal(
+    buildMediaRetrySrc('https://api.mahjar.onrender.com/api/media/images/abc.webp', 0),
+    'https://api.mahjar.onrender.com/api/media/images/abc.webp'
+  );
+  assert.equal(
+    buildMediaRetrySrc('https://api.mahjar.onrender.com/api/media/images/abc.webp', 2),
+    'https://api.mahjar.onrender.com/api/media/images/abc.webp?retry=2'
+  );
+  assert.equal(
+    buildMediaRetrySrc('/api/media/images/abc.webp?format=jpeg', 3),
+    '/api/media/images/abc.webp?format=jpeg&retry=3'
+  );
+  assert.equal(
+    buildMediaRetrySrc('https://example.com/posts/event.webp', 2),
+    'https://example.com/posts/event.webp'
+  );
 });
 
 test('ExternalMediaEmbed renders allowlisted lazy-loaded iframe players and accessible fallback links while rejecting untrusted media', () => {
