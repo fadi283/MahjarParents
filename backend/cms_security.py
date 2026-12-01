@@ -21,6 +21,7 @@ DEFAULT_ADMIN_TOKEN_TTL_SECONDS = 3600
 
 _CONTROL_CHARS_NO_NL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _CONTROL_CHARS_ALL_RE = re.compile(r"[\x00-\x1f\x7f]")
+_EXCESSIVE_NEWLINES_RE = re.compile(r"\n{3,}")
 _BIDI_OVERRIDE_RE = re.compile(r"[\u202a-\u202e\u2066-\u2069]")
 _DANGEROUS_BLOCK_RE = re.compile(
     r"<\s*(script|style|iframe|object|embed|svg)\b[^>]*>.*?<\s*/\s*\1\s*>",
@@ -134,7 +135,7 @@ def sanitize_plain_text(
 
     if allow_newlines:
         lines = [" ".join(line.split()) for line in stripped.split("\n")]
-        result = "\n".join(line for line in lines if line)
+        result = _EXCESSIVE_NEWLINES_RE.sub("\n\n", "\n".join(lines).strip("\n"))
     else:
         result = " ".join(stripped.split())
 

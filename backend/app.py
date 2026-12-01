@@ -508,90 +508,94 @@ def _truncate_summary(text: str, max_length: int = POST_SUMMARY_MAX_LENGTH) -> s
     return truncated.rstrip() + "…"
 
 
-def _normalize_and_order_posts(records):
-    """Normalize post fields into lightweight feed objects ordered newest first."""
-    normalized_items = []
-    for idx, raw in enumerate(records):
-        post_id = raw.get("id", idx + 1)
-        title = (raw.get("title") or "").strip()
-        raw_content = (
-            raw.get("content")
-            or raw.get("summary")
-            or raw.get("description")
-            or ""
-        )
-        full_content = (
-            str(raw_content).replace("\r\n", "\n").replace("\r", "\n").strip()
-        )
-        raw_summary = (
-            raw.get("summary")
-            or raw.get("description")
-            or raw.get("content")
-            or ""
-        )
-        summary = _truncate_summary(raw_summary)
-        category = (raw.get("category") or "general").strip() or "general"
-        published_at = (
-            raw.get("publishedAt")
-            or raw.get("published_at")
-            or raw.get("createdAt")
-            or raw.get("created_at")
-            or ""
-        ).strip()
-        event_date = (raw.get("eventDate") or raw.get("event_date") or "").strip()
-        image_url = (raw.get("imageUrl") or raw.get("image_url") or "").strip()
+def _normalize_post_record(
+    raw: dict, *, idx: int = 0, truncate_summary: bool = True
+) -> tuple[tuple, dict]:
+    """Normalize a single post record and compute its deterministic sort key."""
+    post_id = raw.get("id", idx + 1)
+    title = (raw.get("title") or "").strip()
+    raw_content = (
+        raw.get("content")
+        or raw.get("summary")
+        or raw.get("description")
+        or ""
+    )
+    full_content = (
+        str(raw_content).replace("\r\n", "\n").replace("\r", "\n").strip()
+    )
+    raw_summary = (
+        raw.get("summary")
+        or raw.get("description")
+        or raw.get("content")
+        or ""
+    )
+    summary = _truncate_summary(raw_summary) if truncate_summary else full_content
+    category = (raw.get("category") or "general").strip() or "general"
+    published_at = (
+        raw.get("publishedAt")
+        or raw.get("published_at")
+        or raw.get("createdAt")
+        or raw.get("created_at")
+        or ""
+    ).strip()
+    event_date = (raw.get("eventDate") or raw.get("event_date") or "").strip()
+    image_url = (raw.get("imageUrl") or raw.get("image_url") or "").strip()
 
-        raw_media_links = list(raw.get("mediaLinks") or raw.get("media_links") or [])
-        for legacy_key, legacy_type in (
-            ("videoUrl", "video"),
-            ("video_url", "video"),
-            ("audioUrl", "audio"),
-            ("audio_url", "audio"),
-        ):
-            legacy_val = (raw.get(legacy_key) or "").strip()
-            if legacy_val:
-                raw_media_links.append({"url": legacy_val, "mediaType": legacy_type})
-        media_links = sanitize_external_media_links(
-            raw_media_links,
-            resolve_redirects=_should_resolve_short_media_urls(),
-        )
+    raw_media_links = list(raw.get("mediaLinks") or raw.get("media_links") or [])
+    for legacy_key, legacy_type in (
+        ("videoUrl", "video"),
+        ("video_url", "video"),
+        ("audioUrl", "audio"),
+        ("audio_url", "audio"),
+    ):
+        legacy_val = (raw.get(legacy_key) or "").strip()
+        if legacy_val:
+            raw_media_links.append({"url": legacy_val, "mediaType": legacy_type})
+    media_links = sanitize_external_media_links(
+        raw_media_links,
+        resolve_redirects=_should_resolve_short_media_urls(),
+    )
 
-        raw_order = raw.get("displayOrder", raw.get("display_order"))
-        if isinstance(raw_order, int) and not isinstance(raw_order, bool) and raw_order >= 1:
-            display_order = raw_order
-        else:
-            display_order = None
+    raw_order = raw.get("displayOrder", raw.get("display_order"))
+    if isinstance(raw_order, int) and not isinstance(raw_order, bool) and raw_order >= 1:
+        display_order = raw_order
+    else:
+        display_order = None
 
-        timestamp = _parse_iso_timestamp(published_at)
-        numeric_id = int(post_id) if str(post_id).isdigit() else idx + 1
+    timestamp = _parse_iso_timestamp(published_at)
+    numeric_id = int(post_id) if str(post_id).isdigit() else idx + 1
 
-        normalized_items.append(
-            (
-                (
-                    0 if display_order is not None else 1,
-                    display_order if display_order is not None else 0,
-                    -timestamp,
-                    -numeric_id,
-                ),
-                {
-                    "id": post_id,
-                    "title": title,
-                    "summary": summary,
-                    "content": full_content,
-                    "category": category,
-                    "publishedAt": published_at,
-                    "published_at": published_at,
-                    "eventDate": event_date,
-                    "event_date": event_date,
-                    "imageUrl": image_url,
-                    "image_url": image_url,
-                    "displayOrder": display_order,
-                    "display_order": display_order,
-                    "mediaLinks": media_links,
-                },
-            )
-        )
+    sort_key = (
+        0 if display_order is not None else 1,
+        display_order if display_order is not None else 0,
+        -timestamp,
+        -numeric_id,
+    )
+    formatted = {
+        "id": post_id,
+        "title": title,
+        "summary": summary,
+        "content": full_content,
+        "category": category,
+        "publishedAt": published_at,
+        "published_at": published_at,
+        "eventDate": event_date,
+        "event_date": event_date,
+        "imageUrl": image_url,
+        "image_url": image_url,
+        "displayOrder": display_order,
+        "display_order": display_order,
+        "mediaLinks": media_links,
+    }
+    return sort_key, formatted
 
+
+def _normalize_and_order_posts(records, *, truncate_summary: bool = True):
+    """Normalize post fields into ordered objects (newest first or explicit displayOrder)."""
+    normalized_items = [
+        _normalize_post_record(raw, idx=idx, truncate_summary=truncate_summary)
+        for idx, raw in enumerate(records)
+    ]
     normalized_items.sort(key=lambda pair: pair[0])
     return [record for _, record in normalized_items]
 
@@ -664,24 +668,19 @@ def _format_committee_record(record: dict) -> dict:
     }
 
 
+def _format_admin_post_record(record: dict) -> dict:
+    """Format an admin post record with full untruncated multi-line summary and content."""
+    return _normalize_post_record(record, truncate_summary=False)[1]
+
+
+def _normalize_and_order_admin_posts(records) -> list[dict]:
+    """Normalize and order admin post records without truncating or flattening summary text."""
+    return _normalize_and_order_posts(records, truncate_summary=False)
+
+
 def _format_post_record(record: dict) -> dict:
     """Format a post record with both camelCase and snake_case keys and media links."""
-    display_order = record.get("displayOrder", record.get("display_order"))
-    return {
-        "id": record["id"],
-        "title": record.get("title", ""),
-        "summary": record.get("summary", ""),
-        "category": record.get("category", "general"),
-        "publishedAt": record.get("publishedAt", ""),
-        "published_at": record.get("publishedAt", ""),
-        "eventDate": record.get("eventDate", ""),
-        "event_date": record.get("eventDate", ""),
-        "imageUrl": record.get("imageUrl", ""),
-        "image_url": record.get("imageUrl", ""),
-        "displayOrder": display_order,
-        "display_order": display_order,
-        "mediaLinks": record.get("mediaLinks", []),
-    }
+    return _format_admin_post_record(record)
 
 
 def _format_form_record(record: dict) -> dict:
@@ -2237,7 +2236,7 @@ def create_app(test_config=None):
     @flask_app.route("/api/admin/posts", methods=["GET"])
     @require_admin_auth
     def admin_list_posts():
-        ordered = _normalize_and_order_posts(_get_store().list_posts())
+        ordered = _normalize_and_order_admin_posts(_get_store().list_posts())
         return jsonify(ordered), 200
 
     @flask_app.route("/api/admin/posts", methods=["POST"])
@@ -2247,7 +2246,7 @@ def create_app(test_config=None):
         record, media_links = _parse_post_payload(payload, partial=False)
         created = _get_store().create_post(record, media_links=media_links)
         clear_posts_cache()
-        return jsonify(_format_post_record(created)), 201
+        return jsonify(_format_admin_post_record(created)), 201
 
     @flask_app.route("/api/admin/posts/<int:post_id>", methods=["PUT"])
     @require_admin_auth
@@ -2264,7 +2263,7 @@ def create_app(test_config=None):
                 404,
             )
         clear_posts_cache()
-        return jsonify(_format_post_record(updated)), 200
+        return jsonify(_format_admin_post_record(updated)), 200
 
     @flask_app.route("/api/admin/posts/<int:post_id>", methods=["DELETE"])
     @require_admin_auth
@@ -2299,7 +2298,7 @@ def create_app(test_config=None):
                 404,
             )
         clear_posts_cache()
-        return jsonify(_normalize_and_order_posts(_get_store().list_posts())), 200
+        return jsonify(_normalize_and_order_admin_posts(_get_store().list_posts())), 200
 
     # --- Media Links CRUD (Standalone & Post-Scoped) ---
 

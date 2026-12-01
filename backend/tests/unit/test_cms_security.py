@@ -43,7 +43,86 @@ class TestPlainTextSanitization:
         multi_line = cms_security.sanitize_plain_text(raw, "summary", allow_newlines=True)
 
         assert single_line == "السطر الأول السطر الثاني"
-        assert multi_line == "السطر الأول\nالسطر الثاني"
+        assert multi_line == "السطر الأول\n\nالسطر الثاني"
+
+    def test_preserves_paragraph_blank_lines_and_collapses_excess_newlines(self):
+        assert (
+            cms_security.sanitize_plain_text(
+                "السطر الأول\nالسطر الثاني", "summary", allow_newlines=True
+            )
+            == "السطر الأول\nالسطر الثاني"
+        )
+        assert (
+            cms_security.sanitize_plain_text(
+                "فقرة أولى\n\nفقرة ثانية", "summary", allow_newlines=True
+            )
+            == "فقرة أولى\n\nفقرة ثانية"
+        )
+        assert (
+            cms_security.sanitize_plain_text(
+                "فقرة   أولى\n   \t  \n\n\n\nفقرة   ثانية",
+                "summary",
+                allow_newlines=True,
+            )
+            == "فقرة أولى\n\nفقرة ثانية"
+        )
+        assert (
+            cms_security.sanitize_plain_text(
+                "\n\n  \nفقرة أولى\n\nفقرة ثانية\n\n  \n",
+                "summary",
+                allow_newlines=True,
+            )
+            == "فقرة أولى\n\nفقرة ثانية"
+        )
+        assert (
+            cms_security.sanitize_plain_text(
+                "فقرة 1\r\n\r\nفقرة 2\r\r\rفقرة 3",
+                "summary",
+                allow_newlines=True,
+            )
+            == "فقرة 1\n\nفقرة 2\n\nفقرة 3"
+        )
+
+        xss_multiline = cms_security.sanitize_plain_text(
+            "<b>عنوان داخلي</b>\n\n<script>alert(1)</script>تفاصيل مهمة\n<img src=x onerror=alert(1)>ملاحظة إضافية",
+            "summary",
+            allow_newlines=True,
+        )
+        assert "<" not in xss_multiline
+        assert ">" not in xss_multiline
+        assert "alert(" not in xss_multiline
+        assert xss_multiline == "عنوان داخلي\n\nتفاصيل مهمة\nملاحظة إضافية"
+
+        assert (
+            cms_security.sanitize_plain_text(
+                "  \n\n \t \n ", "summary", required=False, allow_newlines=True
+            )
+            == ""
+        )
+        assert (
+            cms_security.sanitize_plain_text(
+                "<script>alert(1)</script>\n\n<b></b>",
+                "summary",
+                required=False,
+                allow_newlines=True,
+            )
+            == ""
+        )
+
+        with pytest.raises(cms_security.CMSValidationError) as blank_exc:
+            cms_security.sanitize_plain_text(
+                "  \n\n \t \n ", "summary", required=True, allow_newlines=True
+            )
+        assert blank_exc.value.status_code == 400
+
+        with pytest.raises(cms_security.CMSValidationError) as xss_exc:
+            cms_security.sanitize_plain_text(
+                "<script>alert(1)</script>\n\n<b></b>",
+                "summary",
+                required=True,
+                allow_newlines=True,
+            )
+        assert xss_exc.value.status_code == 400
 
     def test_rejects_non_string_and_xss_only_required_values(self):
         with pytest.raises(cms_security.CMSValidationError) as non_str_exc:
