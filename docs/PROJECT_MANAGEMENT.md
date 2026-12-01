@@ -1,0 +1,80 @@
+# Mahjar Parents — Project Management & CI/CD Governance
+
+This repository uses **native GitHub Issues, Sub-issues, GitHub Projects v2, and GitHub Actions** as a 100% free, zero-external-tool system to manage Epics, Stories, Tasks, and Bugs directly inside CI/CD.
+
+---
+
+## 1. Work Item Hierarchy (Epics → Stories → Tasks / Bugs)
+
+Use GitHub **Issue Forms** (`.github/ISSUE_TEMPLATE/`) together with **Sub-issues** (`Add sub-issue` in the GitHub UI) to organize work:
+
+1. **Epic (`[EPIC]`)** — Large product milestone or capability (for example, `Epic 4: Draft & Scheduled Publishing`).
+   - ↳ **Story (`[STORY]`)** — User-facing capability for parents or committee admins with testable acceptance criteria.
+     - ↳ **Task (`[TASK]`)** — Scoped technical, DevOps, security, or documentation work item.
+     - ↳ **Bug (`[BUG]`)** — Defect, regression, security vulnerability, or CI/CD failure.
+
+Blank issues are disabled via `.github/ISSUE_TEMPLATE/config.yml` so every work item captures priority, area, and acceptance criteria consistently.
+
+---
+
+## 2. Label Taxonomy (`.github/labels.json`)
+
+Labels are managed declaratively in `.github/labels.json` and synchronized automatically by `.github/workflows/sync-labels.yml`.
+
+| Category | Labels | Purpose |
+| :--- | :--- | :--- |
+| **Type** | `type:epic`, `type:story`, `type:task`, `type:bug` | Work item classification |
+| **Priority** | `priority:p0`, `priority:p1`, `priority:p2`, `priority:p3` | Urgency (`P0` Critical → `P3` Low) |
+| **Status** | `status:triage`, `status:ready`, `status:in-progress`, `status:blocked` | Triage & readiness state |
+| **Area** | `area:frontend`, `area:backend`, `area:security`, `area:performance`, `area:ci-cd`, `area:docs` | Codebase & architecture area |
+| **Governance** | `ci-failure`, `no-issue` | Automated CI bug tracking / PR linking exemption |
+
+---
+
+## 3. CI/CD & PR Governance Integration
+
+Three workflows integrate issue tracking with `.github/workflows/ci-cd.yml`:
+
+1. **Label Sync (`sync-labels.yml`)**
+   - Runs when `.github/labels.json` changes on `main` or manually via `workflow_dispatch`.
+   - Idempotently creates missing labels and updates colors/descriptions without deleting existing labels.
+2. **Project & PR Governance (`project-governance.yml`)**
+   - **PR Governance (`PR Governance`):**
+     - Requires every Pull Request to reference an issue in its body (e.g., `Closes #12`, `Fixes #12`, `Refs #12`) or carry the `no-issue` label for trivial chores.
+     - Automatically applies `area:*` labels based on changed file paths (`backend/`, `frontend/`, security files, performance benchmarks, `.github/`, `docs/`).
+   - **Issue Auto-Triage (`Issue Auto-Triage`):**
+     - Reads the `Priority`/`Severity` and `Area`/`Affected Areas` selections from submitted Issue Forms and applies `priority:*` and `area:*` labels automatically.
+   - **Project Board Auto-Add (`Add Item to GitHub Project`):**
+     - When repository variable `GH_PROJECT_URL` and secret `PROJECT_AUTOMATION_TOKEN` are configured, every new Issue and PR is added automatically to your GitHub Projects v2 board.
+3. **CI Failure Auto-Bug Tracker (`ci-failure-bug.yml`)**
+   - Listens to `Mahjar Parents Free-Tier CI/CD` (`ci-cd.yml`) completions on `main` (`push` and weekly `schedule`).
+   - On failure: opens a `[BUG] CI/CD failure on main` issue labeled `type:bug`, `ci-failure`, `priority:p1`, `area:ci-cd` (or comments on the existing open `ci-failure` issue to avoid duplicates).
+   - On recovery: posts a recovery comment with the passing run link and commit SHA so the maintainer can verify and close it.
+
+---
+
+## 4. Two-Minute GitHub UI Setup Checklist (`fadi283/MahjarParents`)
+
+After pushing these files to `main`:
+
+1. **Sync Labels:**
+   - Go to **Actions → Sync Repository Labels → Run workflow** (or let the `push` to `main` trigger it automatically).
+2. **Create a GitHub Projects v2 Board:**
+   - Open your GitHub repository → **Projects → New project → Board**.
+   - Recommended Status columns: `Backlog`, `Ready`, `In Progress`, `In Review`, `Done`.
+   - Add recommended views:
+     - **Board** (grouped by `Status`)
+     - **Table** (grouped by `Parent issue` / `Type` / `Priority`)
+     - **Roadmap** (timeline for Epics and target dates)
+   - Enable built-in Project Workflows (**Project → `⋯` → Workflows**):
+     - `Item added to project` → set `Status` to `Backlog`
+     - `Pull request merged` / `Item closed` → set `Status` to `Done`
+3. **Enable Auto-Add to Project (Optional):**
+   - Create a Fine-grained or Classic Personal Access Token (PAT) with `project` scope and save it in **Settings → Secrets and variables → Actions → Repository secrets** as `PROJECT_AUTOMATION_TOKEN`.
+   - Add your project URL (e.g. `https://github.com/users/fadi283/projects/1`) in **Repository variables** as `GH_PROJECT_URL`.
+4. **Enable Branch Protection on `main`:**
+   - Go to **Settings → Branches → Add branch protection rule** for `main`.
+   - Check **Require a pull request before merging** and **Require status checks to pass before merging**.
+   - Select both required checks:
+     - `CI Quality Gate`
+     - `PR Governance`

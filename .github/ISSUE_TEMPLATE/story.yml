@@ -1,0 +1,67 @@
+name: "User Story"
+description: "Parent or committee admin capability with clear acceptance criteria."
+title: "[STORY] "
+labels: ["type:story", "status:triage"]
+body:
+  - type: input
+    id: parent_epic
+    attributes:
+      label: "Parent Epic"
+      description: "Link the parent Epic issue number (and add as a Sub-issue on GitHub)."
+      placeholder: "#12"
+    validations:
+      required: false
+  - type: textarea
+    id: user_story
+    attributes:
+      label: "User Story"
+      description: "Describe who wants what and why."
+      value: |
+        As a [parent / committee admin],
+        I want [capability],
+        So that [benefit].
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance_criteria
+    attributes:
+      label: "Acceptance Criteria"
+      description: "Testable Given/When/Then or checklist items."
+      placeholder: "- [ ] Given ...\n- [ ] When ...\n- [ ] Then ..."
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: "Area"
+      options:
+        - "frontend"
+        - "backend"
+        - "fullstack"
+        - "security"
+        - "performance"
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: "Priority"
+      options:
+        - "P0 - Critical"
+        - "P1 - High"
+        - "P2 - Medium"
+        - "P3 - Low"
+      default: 2
+    validations:
+      required: true
+  - type: checkboxes
+    id: guardrails
+    attributes:
+      label: "Mahjar Parents Guardrails"
+      options:
+        - label: "Arabic-first RTL (dir='rtl') & mobile-first touch targets (>= 44x44px) considered"
+          required: false
+        - label: "Free-tier media policy respected (no raw audio/video files stored or bundled)"
+          required: false
+        - label: "Red-Green-Refactor TDD tests planned in the appropriate tier"
+          required: false

@@ -1,0 +1,64 @@
+name: "Task"
+description: "Scoped engineering, refactoring, DevOps, or documentation work item."
+title: "[TASK] "
+labels: ["type:task", "status:triage"]
+body:
+  - type: input
+    id: parent_ref
+    attributes:
+      label: "Parent Story or Epic"
+      description: "Reference the parent Story/Epic issue number if applicable."
+      placeholder: "#15"
+    validations:
+      required: false
+  - type: textarea
+    id: description
+    attributes:
+      label: "Task Description"
+      description: "Clear summary of the engineering, infrastructure, or documentation work."
+    validations:
+      required: true
+  - type: textarea
+    id: implementation_notes
+    attributes:
+      label: "Implementation Notes"
+      description: "Relevant files, endpoints, constraints, or edge cases."
+      placeholder: "- Target module: ...\n- Test tier: unit / integration / frontend"
+    validations:
+      required: false
+  - type: dropdown
+    id: area
+    attributes:
+      label: "Area"
+      options:
+        - "frontend"
+        - "backend"
+        - "security"
+        - "performance"
+        - "ci-cd"
+        - "docs"
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: "Priority"
+      options:
+        - "P0 - Critical"
+        - "P1 - High"
+        - "P2 - Medium"
+        - "P3 - Low"
+      default: 2
+    validations:
+      required: true
+  - type: textarea
+    id: definition_of_done
+    attributes:
+      label: "Definition of Done"
+      description: "Verification steps required before closing."
+      value: |
+        - [ ] Failing test(s) written first (Red)
+        - [ ] Implementation passes targeted tests (Green)
+        - [ ] PR linked with `Closes #<issue>` and CI Quality Gate passes
+    validations:
+      required: true

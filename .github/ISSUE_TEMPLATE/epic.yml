@@ -1,0 +1,67 @@
+name: "Epic"
+description: "Large product initiative spanning multiple user stories."
+title: "[EPIC] "
+labels: ["type:epic", "status:triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use an **Epic** to track a major capability or milestone (for example, from `mahjar-product-spec`). Link child **Stories** via GitHub Sub-issues (`Add sub-issue`).
+  - type: textarea
+    id: goal
+    attributes:
+      label: "Goal & Business Value"
+      description: "What problem does this Epic solve for parents or committee editors?"
+      placeholder: "Enable draft/review/publish workflows for committee announcements..."
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: "Scope & Requirements (FR / NFR)"
+      description: "List included functional/non-functional requirements and out-of-scope boundaries."
+      placeholder: "- FR-04: Draft & Scheduled Publishing\n- NFR: < 500ms TTFB on free tier\n- Out of scope: ..."
+    validations:
+      required: true
+  - type: textarea
+    id: stories
+    attributes:
+      label: "Planned Child Stories"
+      description: "Optional checklist of child Story issues (convert or link via Sub-issues)."
+      placeholder: "- [ ] #... Story 1\n- [ ] #... Story 2"
+    validations:
+      required: false
+  - type: dropdown
+    id: area
+    attributes:
+      label: "Affected Areas"
+      multiple: true
+      options:
+        - "frontend"
+        - "backend"
+        - "security"
+        - "performance"
+        - "ci-cd"
+        - "docs"
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: "Priority"
+      options:
+        - "P0 - Critical"
+        - "P1 - High"
+        - "P2 - Medium"
+        - "P3 - Low"
+      default: 1
+    validations:
+      required: true
+  - type: textarea
+    id: success_criteria
+    attributes:
+      label: "Success Criteria"
+      description: "How will we verify this Epic is complete?"
+      placeholder: "- All child stories merged and verified in CI\n- Zero regressions in free-tier budgets"
+    validations:
+      required: true
