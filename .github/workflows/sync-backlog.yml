@@ -1,0 +1,44 @@
+name: Sync Backlog & Archive to GitHub Issues
+
+on:
+  workflow_dispatch:
+    inputs:
+      manifest_path:
+        description: "Path to backlog JSON manifest"
+        required: true
+        type: string
+        default: "docs/backlog-seed.json"
+      dry_run:
+        description: "Preview planned issues without creating or closing anything"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  sync-backlog:
+    name: Sync Backlog Manifest
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run idempotent GitHub backlog sync
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MANIFEST_PATH: ${{ inputs.manifest_path }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            python3 scripts/github_backlog.py sync --manifest "$MANIFEST_PATH" --repo "$GITHUB_REPOSITORY" --dry-run
+          else
+            python3 scripts/github_backlog.py sync --manifest "$MANIFEST_PATH" --repo "$GITHUB_REPOSITORY"
+          fi
