@@ -66,10 +66,27 @@ function getDefaultStorage() {
   }
 }
 
+const DEFAULT_ADMIN_RETRY_DELAYS_MS = [1500, 3000, 5000];
+const RETRYABLE_ADMIN_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524]);
+
+function defaultAdminSleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetryableAdminRequest(method, path) {
+  const normalizedMethod = String(method || 'GET').toUpperCase();
+  if (normalizedMethod === 'GET' || normalizedMethod === 'HEAD') {
+    return true;
+  }
+  return normalizedMethod === 'POST' && path === '/api/admin/auth/login';
+}
+
 export function createAdminApiClient({
   fetchImpl = typeof fetch === 'function' ? fetch.bind(globalThis) : null,
   storage = getDefaultStorage(),
   baseUrl = resolveApiBaseUrl(),
+  retryDelaysMs = DEFAULT_ADMIN_RETRY_DELAYS_MS,
+  sleepImpl = defaultAdminSleep,
 } = {}) {
   const readToken = () => {
     if (!storage) return '';
@@ -116,19 +133,39 @@ export function createAdminApiClient({
       requestBody = JSON.stringify(body);
     }
 
+    const targetUrl = buildApiUrl(path, baseUrl);
+    const canRetry = isRetryableAdminRequest(method, path);
+    const delays = canRetry && Array.isArray(retryDelaysMs) ? retryDelaysMs : [];
+
     let response;
-    try {
-      response = await fetchImpl(buildApiUrl(path, baseUrl), {
-        method,
-        headers,
-        body: requestBody,
-        credentials: 'include',
-      });
-    } catch {
-      throw new AdminApiError('تعذر الاتصال بالخادم، يرجى التحقق من الشبكة والمحاولة مجدداً.', {
-        status: 0,
-        code: 'NETWORK_ERROR',
-      });
+    for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+      try {
+        response = await fetchImpl(targetUrl, {
+          method,
+          headers,
+          body: requestBody,
+          credentials: 'include',
+        });
+        if (
+          response &&
+          RETRYABLE_ADMIN_STATUSES.has(response.status) &&
+          canRetry &&
+          attempt < delays.length
+        ) {
+          await sleepImpl(delays[attempt]);
+          continue;
+        }
+        break;
+      } catch {
+        if (canRetry && attempt < delays.length) {
+          await sleepImpl(delays[attempt]);
+          continue;
+        }
+        throw new AdminApiError('تعذر الاتصال بالخادم، يرجى التحقق من الشبكة والمحاولة مجدداً.', {
+          status: 0,
+          code: 'NETWORK_ERROR',
+        });
+      }
     }
 
     let payload = null;

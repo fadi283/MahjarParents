@@ -1,7 +1,18 @@
-const PUBLIC_CDN_CACHE_CONTROL = 'public, s-maxage=60, stale-while-revalidate=86400';
+const PUBLIC_CDN_CACHE_CONTROL =
+  'public, s-maxage=60, stale-while-revalidate=604800, stale-if-error=604800';
 const PUBLIC_BROWSER_CACHE_CONTROL =
-  'public, max-age=0, s-maxage=60, stale-while-revalidate=86400';
-const DEFAULT_UPSTREAM_TIMEOUT_MS = 45000;
+  'public, max-age=0, s-maxage=60, stale-while-revalidate=604800, stale-if-error=604800';
+const STALE_FALLBACK_CDN_CACHE_CONTROL =
+  'public, s-maxage=15, stale-while-revalidate=604800, stale-if-error=604800';
+const STALE_FALLBACK_BROWSER_CACHE_CONTROL =
+  'public, max-age=0, s-maxage=15, stale-while-revalidate=604800, stale-if-error=604800';
+const DEFAULT_UPSTREAM_TIMEOUT_MS = 52000;
+const DEFAULT_RETRY_DELAYS_MS = [1500, 2500, 4000, 5000, 6000, 8000];
+const DEFAULT_STALE_FALLBACK_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_LAST_GOOD_ENTRIES = 32;
+const RETRYABLE_UPSTREAM_STATUSES = new Set([
+  408, 429, 502, 503, 504, 520, 521, 522, 523, 524,
+]);
 
 const SAFE_POST_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const SAFE_CATEGORY_RE = /^[A-Za-z0-9_-]{1,40}$/;
@@ -108,15 +119,26 @@ function buildUpstreamUrl(apiBaseUrl, query = {}) {
   return { ok: false, error: 'Invalid public cache resource' };
 }
 
-function applyResponseHeaders(res, { cacheable }) {
+function applyResponseHeaders(res, { cacheable, staleFallback = false }) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   if (cacheable) {
-    res.setHeader('Cache-Control', PUBLIC_BROWSER_CACHE_CONTROL);
-    res.setHeader('CDN-Cache-Control', PUBLIC_CDN_CACHE_CONTROL);
-    res.setHeader('Vercel-CDN-Cache-Control', PUBLIC_CDN_CACHE_CONTROL);
+    res.setHeader(
+      'Cache-Control',
+      staleFallback
+        ? STALE_FALLBACK_BROWSER_CACHE_CONTROL
+        : PUBLIC_BROWSER_CACHE_CONTROL
+    );
+    res.setHeader(
+      'CDN-Cache-Control',
+      staleFallback ? STALE_FALLBACK_CDN_CACHE_CONTROL : PUBLIC_CDN_CACHE_CONTROL
+    );
+    res.setHeader(
+      'Vercel-CDN-Cache-Control',
+      staleFallback ? STALE_FALLBACK_CDN_CACHE_CONTROL : PUBLIC_CDN_CACHE_CONTROL
+    );
   } else {
     res.setHeader('Cache-Control', 'no-store');
   }
@@ -141,6 +163,37 @@ function isAbortLikeError(err) {
   );
 }
 
+function isRetryableUpstreamError(err) {
+  if (isAbortLikeError(err)) return false;
+  if (err && typeof err.upstreamStatus === 'number') {
+    return RETRYABLE_UPSTREAM_STATUSES.has(err.upstreamStatus);
+  }
+  return true;
+}
+
+function defaultAbortableSleep(ms, signal) {
+  if (ms <= 0 || signal?.aborted) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let onAbort = null;
+    const timer = setTimeout(() => {
+      if (signal && onAbort) {
+        signal.removeEventListener('abort', onAbort);
+      }
+      resolve();
+    }, ms);
+    if (signal && typeof signal.addEventListener === 'function') {
+      onAbort = () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+  });
+}
+
 async function fetchUpstreamJson(fetchImpl, url, signal) {
   const resp = await fetchImpl(url, {
     method: 'GET',
@@ -161,11 +214,74 @@ async function fetchUpstreamJson(fetchImpl, url, signal) {
   return data;
 }
 
+async function fetchUpstreamJsonWithRetry(
+  fetchImpl,
+  url,
+  {
+    signal,
+    deadlineMs,
+    retryDelaysMs = DEFAULT_RETRY_DELAYS_MS,
+    sleepImpl = null,
+    nowImpl = Date.now,
+  } = {}
+) {
+  const delays = Array.isArray(retryDelaysMs) ? retryDelaysMs : [];
+  for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+    try {
+      return await fetchUpstreamJson(fetchImpl, url, signal);
+    } catch (err) {
+      if (
+        !isRetryableUpstreamError(err) ||
+        signal?.aborted ||
+        attempt >= delays.length
+      ) {
+        throw err;
+      }
+      const remainingMs = deadlineMs - nowImpl();
+      if (remainingMs <= 500) {
+        throw err;
+      }
+      const waitMs = Math.min(delays[attempt], Math.max(0, remainingMs - 500));
+      if (typeof sleepImpl === 'function') {
+        await sleepImpl(waitMs, signal);
+      } else {
+        await defaultAbortableSleep(waitMs, signal);
+      }
+      if (signal?.aborted) {
+        throw err;
+      }
+    }
+  }
+  throw new Error('Upstream retries exhausted');
+}
+
+function buildCacheKey(upstreamSpec) {
+  if (upstreamSpec.resource === 'bootstrap') return 'bootstrap';
+  if (upstreamSpec.resource === 'committee') return 'committee';
+  return `${upstreamSpec.resource}:${upstreamSpec.url}`;
+}
+
+function storeLastGoodPayload(cacheMap, cacheKey, payload, savedAt) {
+  if (!cacheMap.has(cacheKey) && cacheMap.size >= MAX_LAST_GOOD_ENTRIES) {
+    const oldestKey = cacheMap.keys().next().value;
+    if (oldestKey !== undefined) {
+      cacheMap.delete(oldestKey);
+    }
+  }
+  cacheMap.set(cacheKey, { payload, savedAt });
+}
+
 function createPublicCacheHandler({
   fetchImpl = typeof fetch === 'function' ? fetch : null,
   apiBaseUrlOverride = null,
   timeoutMs = DEFAULT_UPSTREAM_TIMEOUT_MS,
+  retryDelaysMs = DEFAULT_RETRY_DELAYS_MS,
+  sleepImpl = null,
+  nowImpl = Date.now,
+  staleFallbackTtlMs = DEFAULT_STALE_FALLBACK_TTL_MS,
 } = {}) {
+  const lastGoodCache = new Map();
+
   return async function publicCacheHandler(req, res) {
     const method = String(req?.method || 'GET').toUpperCase();
     if (method !== 'GET' && method !== 'HEAD') {
@@ -192,17 +308,31 @@ function createPublicCacheHandler({
       return sendJsonError(res, 503, 'Upstream API is not configured');
     }
 
+    const cacheKey = buildCacheKey(upstreamSpec);
     const controller = new AbortController();
+    const deadlineMs = nowImpl() + timeoutMs;
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const retryOpts = {
+      signal: controller.signal,
+      deadlineMs,
+      retryDelaysMs,
+      sleepImpl,
+      nowImpl,
+    };
 
     try {
       let payload;
 
       if (upstreamSpec.resource === 'bootstrap') {
-        const [committeeData, postsData, formsData] = await Promise.all([
-          fetchUpstreamJson(fetchImpl, upstreamSpec.urls.committee, controller.signal),
-          fetchUpstreamJson(fetchImpl, upstreamSpec.urls.posts, controller.signal),
-          fetchUpstreamJson(fetchImpl, upstreamSpec.urls.forms, controller.signal),
+        // Warm up the sleeping backend/DB on a single endpoint first before fanning out
+        const committeeData = await fetchUpstreamJsonWithRetry(
+          fetchImpl,
+          upstreamSpec.urls.committee,
+          retryOpts
+        );
+        const [postsData, formsData] = await Promise.all([
+          fetchUpstreamJsonWithRetry(fetchImpl, upstreamSpec.urls.posts, retryOpts),
+          fetchUpstreamJsonWithRetry(fetchImpl, upstreamSpec.urls.forms, retryOpts),
         ]);
         const normalizedForms = normalizeFormsList(formsData);
         if (
@@ -221,30 +351,30 @@ function createPublicCacheHandler({
         upstreamSpec.resource === 'committee' ||
         upstreamSpec.resource === 'posts'
       ) {
-        const data = await fetchUpstreamJson(
+        const data = await fetchUpstreamJsonWithRetry(
           fetchImpl,
           upstreamSpec.url,
-          controller.signal
+          retryOpts
         );
         if (!Array.isArray(data)) {
           return sendJsonError(res, 502, 'Invalid upstream list payload');
         }
         payload = data;
       } else if (upstreamSpec.resource === 'forms') {
-        const data = await fetchUpstreamJson(
+        const data = await fetchUpstreamJsonWithRetry(
           fetchImpl,
           upstreamSpec.url,
-          controller.signal
+          retryOpts
         );
         if (normalizeFormsList(data) === null) {
           return sendJsonError(res, 502, 'Invalid upstream forms payload');
         }
         payload = data;
       } else if (upstreamSpec.resource === 'post') {
-        const data = await fetchUpstreamJson(
+        const data = await fetchUpstreamJsonWithRetry(
           fetchImpl,
           upstreamSpec.url,
-          controller.signal
+          retryOpts
         );
         if (!data || typeof data !== 'object' || Array.isArray(data) || data.id === undefined) {
           return sendJsonError(res, 502, 'Invalid upstream post payload');
@@ -252,17 +382,27 @@ function createPublicCacheHandler({
         payload = data;
       }
 
+      storeLastGoodPayload(lastGoodCache, cacheKey, payload, nowImpl());
       applyResponseHeaders(res, { cacheable: true });
       if (method === 'HEAD') {
         return res.status(200).send('');
       }
       return res.status(200).send(JSON.stringify(payload));
     } catch (err) {
-      if (isAbortLikeError(err)) {
-        return sendJsonError(res, 504, 'Upstream API timed out');
-      }
       if (upstreamSpec.resource === 'post' && err?.upstreamStatus === 404) {
         return sendJsonError(res, 404, 'Post not found');
+      }
+      const cached = lastGoodCache.get(cacheKey);
+      if (cached && nowImpl() - cached.savedAt <= staleFallbackTtlMs) {
+        applyResponseHeaders(res, { cacheable: true, staleFallback: true });
+        res.setHeader('X-Mahjar-Cache', 'stale-fallback');
+        if (method === 'HEAD') {
+          return res.status(200).send('');
+        }
+        return res.status(200).send(JSON.stringify(cached.payload));
+      }
+      if (isAbortLikeError(err)) {
+        return sendJsonError(res, 504, 'Upstream API timed out');
       }
       return sendJsonError(res, 502, 'Upstream API request failed');
     } finally {
@@ -277,5 +417,8 @@ defaultHandler.buildUpstreamUrl = buildUpstreamUrl;
 defaultHandler.normalizeOrigin = normalizeOrigin;
 defaultHandler.PUBLIC_CDN_CACHE_CONTROL = PUBLIC_CDN_CACHE_CONTROL;
 defaultHandler.PUBLIC_BROWSER_CACHE_CONTROL = PUBLIC_BROWSER_CACHE_CONTROL;
+defaultHandler.STALE_FALLBACK_CDN_CACHE_CONTROL = STALE_FALLBACK_CDN_CACHE_CONTROL;
+defaultHandler.STALE_FALLBACK_BROWSER_CACHE_CONTROL = STALE_FALLBACK_BROWSER_CACHE_CONTROL;
+defaultHandler.DEFAULT_RETRY_DELAYS_MS = DEFAULT_RETRY_DELAYS_MS;
 
 module.exports = defaultHandler;

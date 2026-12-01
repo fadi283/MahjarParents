@@ -5,7 +5,8 @@
   "outputDirectory": "frontend/dist",
   "functions": {
     "api/post-preview.js": {
-      "includeFiles": "frontend/dist/index.html"
+      "includeFiles": "frontend/dist/index.html",
+      "maxDuration": 60
     },
     "api/public-cache.js": {
       "maxDuration": 60

@@ -4,9 +4,13 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 
 import {
+  PUBLIC_SNAPSHOT_STORAGE_PREFIX,
   hydratePublicData,
+  hydratePublicDataWithRetry,
   normalizeFormsPayload,
+  readCachedPublicSnapshot,
   shouldUseEdgePublicCache,
+  writeCachedPublicSnapshot,
 } from '../../utils/publicApi.js';
 
 const require = createRequire(import.meta.url);
@@ -58,10 +62,13 @@ test('api/public-cache.js exports cache constants, origin normalizer, and upstre
     buildUpstreamUrl,
   } = publicCacheHandler;
 
-  assert.equal(PUBLIC_CDN_CACHE_CONTROL, 'public, s-maxage=60, stale-while-revalidate=86400');
+  assert.equal(
+    PUBLIC_CDN_CACHE_CONTROL,
+    'public, s-maxage=60, stale-while-revalidate=604800, stale-if-error=604800'
+  );
   assert.equal(
     PUBLIC_BROWSER_CACHE_CONTROL,
-    'public, max-age=0, s-maxage=60, stale-while-revalidate=86400'
+    'public, max-age=0, s-maxage=60, stale-while-revalidate=604800, stale-if-error=604800'
   );
 
   assert.equal(normalizeOrigin('https://mahjar-api.onrender.com///'), 'https://mahjar-api.onrender.com');
@@ -498,4 +505,223 @@ test('hydratePublicData uses /api/public/bootstrap on split-origin and falls bac
   assert.equal(res5.members, null);
   assert.equal(res5.posts, null);
   assert.deepEqual(res5.forms, [{ id: 7, formType: 'feedback' }]);
+});
+
+test('api/public-cache.js warms committee first on bootstrap, retries transient cold-start errors, and skips retry on 404/500', async () => {
+  const { createPublicCacheHandler } = publicCacheHandler;
+  const calls = [];
+  let committeeAttempts = 0;
+
+  const coldStartHandler = createPublicCacheHandler({
+    apiBaseUrlOverride: 'https://mahjar-api.onrender.com',
+    retryDelaysMs: [1, 1, 1],
+    sleepImpl: async () => {},
+    fetchImpl: async (url) => {
+      calls.push(url);
+      if (url.endsWith('/api/committee')) {
+        committeeAttempts += 1;
+        if (committeeAttempts === 1) {
+          throw new TypeError('connect ECONNREFUSED');
+        }
+        if (committeeAttempts === 2) {
+          return makeJsonResponse({ error: 'waking' }, { status: 503, ok: false });
+        }
+        return makeJsonResponse([{ id: 1, fullName: 'عضو 1' }]);
+      }
+      if (url.endsWith('/api/posts')) {
+        return makeJsonResponse([{ id: 10, title: 'إعلان' }]);
+      }
+      if (url.endsWith('/api/forms')) {
+        return makeJsonResponse([{ id: 2, formType: 'feedback', title: 'نموذج' }]);
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    },
+  });
+
+  const res = makeMockRes();
+  await coldStartHandler({ method: 'GET', query: { resource: 'bootstrap' }, headers: {} }, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(committeeAttempts, 3);
+  assert.deepEqual(calls.slice(0, 3), [
+    'https://mahjar-api.onrender.com/api/committee',
+    'https://mahjar-api.onrender.com/api/committee',
+    'https://mahjar-api.onrender.com/api/committee',
+  ]);
+  assert.ok(calls.indexOf('https://mahjar-api.onrender.com/api/posts') > 2);
+  assert.ok(calls.indexOf('https://mahjar-api.onrender.com/api/forms') > 2);
+
+  // Must NOT retry 404 or 500
+  let nonRetryCalls = 0;
+  const nonRetryHandler = createPublicCacheHandler({
+    apiBaseUrlOverride: 'https://mahjar-api.onrender.com',
+    retryDelaysMs: [1, 1, 1],
+    sleepImpl: async () => {},
+    fetchImpl: async (url) => {
+      nonRetryCalls += 1;
+      if (url.endsWith('/api/posts/404')) {
+        return makeJsonResponse({ error: 'Not found' }, { status: 404, ok: false });
+      }
+      return makeJsonResponse({ error: 'Internal' }, { status: 500, ok: false });
+    },
+  });
+
+  const r404 = makeMockRes();
+  await nonRetryHandler({ method: 'GET', query: { resource: 'post', id: '404' }, headers: {} }, r404);
+  assert.equal(r404.statusCode, 404);
+  assert.equal(nonRetryCalls, 1);
+
+  const r500 = makeMockRes();
+  await nonRetryHandler({ method: 'GET', query: { resource: 'committee' }, headers: {} }, r500);
+  assert.equal(r500.statusCode, 502);
+  assert.equal(nonRetryCalls, 2);
+});
+
+test('api/public-cache.js serves warm-instance stale fallback on subsequent cold-start failure, except 404', async () => {
+  const { createPublicCacheHandler } = publicCacheHandler;
+  let phase = 'warm';
+
+  const handler = createPublicCacheHandler({
+    apiBaseUrlOverride: 'https://mahjar-api.onrender.com',
+    retryDelaysMs: [1],
+    sleepImpl: async () => {},
+    fetchImpl: async (url) => {
+      if (phase === 'down') {
+        return makeJsonResponse({ error: 'timeout' }, { status: 504, ok: false });
+      }
+      if (phase === 'not-found' && url.endsWith('/api/posts/102')) {
+        return makeJsonResponse({ error: 'Not found' }, { status: 404, ok: false });
+      }
+      if (url.endsWith('/api/committee')) return makeJsonResponse([{ id: 1, fullName: 'عضو' }]);
+      if (url.endsWith('/api/posts')) return makeJsonResponse([{ id: 102, title: 'إعلان قديم' }]);
+      if (url.endsWith('/api/forms')) return makeJsonResponse([{ id: 3, formType: 'feedback' }]);
+      if (url.endsWith('/api/posts/102')) return makeJsonResponse({ id: 102, title: 'إعلان قديم' });
+      return makeJsonResponse({}, { status: 500, ok: false });
+    },
+  });
+
+  const okBootstrap = makeMockRes();
+  await handler({ method: 'GET', query: { resource: 'bootstrap' }, headers: {} }, okBootstrap);
+  assert.equal(okBootstrap.statusCode, 200);
+
+  const okSingle = makeMockRes();
+  await handler({ method: 'GET', query: { resource: 'post', id: '102' }, headers: {} }, okSingle);
+  assert.equal(okSingle.statusCode, 200);
+
+  phase = 'down';
+  const fallbackBootstrap = makeMockRes();
+  await handler({ method: 'GET', query: { resource: 'bootstrap' }, headers: {} }, fallbackBootstrap);
+  assert.equal(fallbackBootstrap.statusCode, 200);
+  assert.equal(fallbackBootstrap.headers['x-mahjar-cache'], 'stale-fallback');
+  assert.match(fallbackBootstrap.headers['cdn-cache-control'] || '', /s-maxage=15/);
+  assert.deepEqual(JSON.parse(fallbackBootstrap.body).posts, [{ id: 102, title: 'إعلان قديم' }]);
+
+  phase = 'not-found';
+  const deletedPost = makeMockRes();
+  await handler({ method: 'GET', query: { resource: 'post', id: '102' }, headers: {} }, deletedPost);
+  assert.equal(deletedPost.statusCode, 404);
+  assert.equal(deletedPost.headers['x-mahjar-cache'], undefined);
+});
+
+test('publicApi snapshot storage persists valid bootstrap data per API origin and ignores corrupted data', () => {
+  const backing = new Map();
+  const storage = {
+    getItem: (k) => (backing.has(k) ? backing.get(k) : null),
+    setItem: (k, v) => backing.set(k, String(v)),
+    removeItem: (k) => backing.delete(k),
+  };
+
+  assert.ok(PUBLIC_SNAPSHOT_STORAGE_PREFIX);
+  const ok = writeCachedPublicSnapshot(
+    {
+      committee: [{ id: 1, fullName: 'عضو' }],
+      posts: [{ id: 10, title: 'إعلان' }],
+      forms: [{ id: 2, formType: 'feedback' }],
+    },
+    { apiBaseUrl: 'https://mahjar-api.onrender.com', storage, now: 1700000000000 }
+  );
+  assert.equal(ok, true);
+
+  const loaded = readCachedPublicSnapshot({
+    apiBaseUrl: 'https://mahjar-api.onrender.com',
+    storage,
+  });
+  assert.deepEqual(loaded, {
+    version: 1,
+    savedAt: 1700000000000,
+    committee: [{ id: 1, fullName: 'عضو' }],
+    posts: [{ id: 10, title: 'إعلان' }],
+    forms: [{ id: 2, formType: 'feedback' }],
+  });
+
+  // Different API origin does not share snapshot
+  assert.equal(
+    readCachedPublicSnapshot({ apiBaseUrl: 'https://other.example.com', storage }),
+    null
+  );
+
+  // Corrupted JSON returns null safely
+  backing.set(`${PUBLIC_SNAPSHOT_STORAGE_PREFIX}:same-origin`, '{broken-json');
+  assert.equal(readCachedPublicSnapshot({ apiBaseUrl: '', storage }), null);
+});
+
+test('hydratePublicDataWithRetry recovers after cold-start failures, merges partial data, and respects cancellation', async () => {
+  const partialEvents = [];
+  let postsEdgeCalls = 0;
+  let formsEdgeCalls = 0;
+
+  const recovered = await hydratePublicDataWithRetry({
+    apiBaseUrl: 'https://mahjar-api.onrender.com',
+    useEdgeCache: true,
+    retryDelaysMs: [1, 1, 1],
+    sleepImpl: async () => {},
+    onPartialData: (snapshot) => partialEvents.push(snapshot),
+    fetchImpl: async (url) => {
+      if (url === '/api/public/bootstrap') {
+        return makeJsonResponse({ error: 'waking' }, { status: 504, ok: false });
+      }
+      if (url === '/api/public/committee') {
+        return makeJsonResponse([{ id: 1, fullName: 'عضو 1' }]);
+      }
+      if (url === '/api/public/posts') {
+        postsEdgeCalls += 1;
+        if (postsEdgeCalls === 1) {
+          return makeJsonResponse({ error: 'still waking' }, { status: 503, ok: false });
+        }
+        return makeJsonResponse([{ id: 22, title: 'إعلان حقيقي' }]);
+      }
+      if (url === '/api/public/forms') {
+        formsEdgeCalls += 1;
+        if (formsEdgeCalls === 1) {
+          return makeJsonResponse({ error: 'still waking' }, { status: 503, ok: false });
+        }
+        return makeJsonResponse([{ id: 3, formType: 'feedback', title: 'نموذج حقيقي' }]);
+      }
+      return makeJsonResponse({ error: 'still waking' }, { status: 503, ok: false });
+    },
+  });
+
+  assert.equal(recovered.complete, true);
+  assert.equal(recovered.attempts, 2);
+  assert.equal(recovered.members.length, 1);
+  assert.equal(recovered.posts[0].title, 'إعلان حقيقي');
+  assert.equal(recovered.forms[0].title, 'نموذج حقيقي');
+  assert.equal(partialEvents.length, 2);
+
+  // Respects cancellation immediately without extra retries
+  let cancelledCalls = 0;
+  let cancelled = false;
+  const cancelledRes = await hydratePublicDataWithRetry({
+    apiBaseUrl: 'https://mahjar-api.onrender.com',
+    useEdgeCache: false,
+    retryDelaysMs: [1, 1, 1],
+    isCancelled: () => cancelled,
+    sleepImpl: async () => {},
+    fetchImpl: async () => {
+      cancelledCalls += 1;
+      cancelled = true;
+      return makeJsonResponse({ error: 'down' }, { status: 503, ok: false });
+    },
+  });
+  assert.equal(cancelledRes.complete, false);
+  assert.equal(cancelledCalls, 3); // 1 attempt across the 3 parallel endpoints, then stopped
 });

@@ -639,7 +639,8 @@ textarea:focus-visible {
 }
 
 .post-detail__status,
-.post-detail__not-found {
+.post-detail__not-found,
+.public-hydration-status {
   width: 100%;
   max-width: 680px;
   margin: 0 auto;
@@ -663,7 +664,8 @@ textarea:focus-visible {
   gap: 0.75rem;
 }
 
-.post-detail__back-btn {
+.post-detail__back-btn,
+.public-hydration-status__retry-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
