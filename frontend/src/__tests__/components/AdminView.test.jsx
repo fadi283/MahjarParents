@@ -36,7 +36,7 @@ import {
 } from '../../utils/adminState.js';
 import AdminLoginForm from '../../components/admin/AdminLoginForm.jsx';
 import CommitteeAdminPanel from '../../components/admin/CommitteeAdminPanel.jsx';
-import PostsAdminPanel from '../../components/admin/PostsAdminPanel.jsx';
+import PostsAdminPanel, { buildPostFormState } from '../../components/admin/PostsAdminPanel.jsx';
 import MediaLinksAdminPanel from '../../components/admin/MediaLinksAdminPanel.jsx';
 import FormsAdminPanel from '../../components/admin/FormsAdminPanel.jsx';
 import AdminDashboard, { ADMIN_SECTIONS } from '../../components/admin/AdminDashboard.jsx';
@@ -92,7 +92,42 @@ test('sanitizeAdminText strips dangerous HTML blocks, tags, script URIs, and ang
   );
   assert.equal(
     sanitizeAdminText('السطر الأول\r\n<script>x</script>\nالسطر الثاني', { allowNewlines: true }),
+    'السطر الأول\n\nالسطر الثاني'
+  );
+});
+
+test('sanitizeAdminText preserves paragraph blank lines, collapses 3+ newlines, and trims outer blank lines when allowNewlines is enabled', () => {
+  assert.equal(
+    sanitizeAdminText('السطر الأول\nالسطر الثاني', { allowNewlines: true }),
     'السطر الأول\nالسطر الثاني'
+  );
+  assert.equal(
+    sanitizeAdminText('فقرة أولى\n\nفقرة ثانية', { allowNewlines: true }),
+    'فقرة أولى\n\nفقرة ثانية'
+  );
+  assert.equal(
+    sanitizeAdminText('فقرة   أولى\n   \t  \n\n\n\nفقرة   ثانية', { allowNewlines: true }),
+    'فقرة أولى\n\nفقرة ثانية'
+  );
+  assert.equal(
+    sanitizeAdminText('\n\n  \nفقرة أولى\n\nفقرة ثانية\n\n  \n', { allowNewlines: true }),
+    'فقرة أولى\n\nفقرة ثانية'
+  );
+  assert.equal(
+    sanitizeAdminText('فقرة 1\r\n\r\nفقرة 2\r\r\rفقرة 3', { allowNewlines: true }),
+    'فقرة 1\n\nفقرة 2\n\nفقرة 3'
+  );
+  assert.equal(
+    sanitizeAdminText(
+      '<b>عنوان</b>\n\n<script>alert(1)</script>فقرة ثانية\n<img src=x onerror=alert(1)>سطر ثالث',
+      { allowNewlines: true }
+    ),
+    'عنوان\n\nفقرة ثانية\nسطر ثالث'
+  );
+  assert.equal(sanitizeAdminText('  \n\n \t \n ', { allowNewlines: true }), '');
+  assert.equal(
+    sanitizeAdminText('<script>alert(1)</script>\n\n<b></b>', { allowNewlines: true }),
+    ''
   );
 });
 
@@ -934,6 +969,63 @@ test('styles.css defines mobile-first admin layout and responsive desktop breakp
   assert.match(
     cssContent,
     /@media\s*\(min-width:\s*640px\)[\s\S]*?\.admin-form__grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*1fr\)/
+  );
+  assert.match(cssContent, /\.admin-item__desc\s*\{[^}]*white-space:\s*pre-line\s*;/s);
+});
+
+test('PostsAdminPanel and validatePostInput preserve paragraphs across create, reload/re-edit, save, and admin list display', () => {
+  const createdInput = {
+    title: 'إعلان متعدد الفقرات',
+    category: 'general',
+    summary:
+      '\n\n<b>الفقرة الأولى:</b> اجتماع أولياء الأمور يوم الخميس.\nيرجى الحضور في الوقت المحدد.\n\n\n\n<script>alert(1)</script>الفقرة الثانية: مراجعة خطة الفعاليات المدرسية.\n\n  \n',
+  };
+  const createValidation = validatePostInput(createdInput);
+  assert.equal(createValidation.valid, true);
+  const expectedParagraphs =
+    'الفقرة الأولى: اجتماع أولياء الأمور يوم الخميس.\nيرجى الحضور في الوقت المحدد.\n\nالفقرة الثانية: مراجعة خطة الفعاليات المدرسية.';
+  assert.equal(createValidation.payload.summary, expectedParagraphs);
+
+  const reloadedPost = {
+    id: 77,
+    title: createValidation.payload.title,
+    category: 'general',
+    summary: 'الفقرة الأولى: اجتماع أولياء الأمور يوم الخميس…',
+    content: createValidation.payload.summary,
+  };
+
+  const hydratedState = buildPostFormState(reloadedPost);
+  assert.equal(hydratedState.summary, expectedParagraphs);
+
+  const fallbackSummaryState = buildPostFormState({
+    id: 78,
+    title: 'إعلان احتياطي',
+    content: '',
+    summary: 'سطر أول\n\nسطر ثان',
+  });
+  assert.equal(fallbackSummaryState.summary, 'سطر أول\n\nسطر ثان');
+
+  const fallbackDescriptionState = buildPostFormState({
+    id: 79,
+    title: 'إعلان وصف',
+    description: 'وصف أول\n\nوصف ثان',
+  });
+  assert.equal(fallbackDescriptionState.summary, 'وصف أول\n\nوصف ثان');
+
+  const panelHtml = renderToStaticMarkup(
+    <PostsAdminPanel posts={[reloadedPost]} initialEditingItem={reloadedPost} />
+  );
+  assert.ok(panelHtml.includes(`>${expectedParagraphs}</textarea>`));
+  assert.ok(panelHtml.includes(`<p class="admin-item__desc">${expectedParagraphs}</p>`));
+
+  const resavedValidation = validatePostInput({
+    ...hydratedState,
+    summary: `${hydratedState.summary}\n\nالفقرة الثالثة: ملاحظة ختامية.`,
+  });
+  assert.equal(resavedValidation.valid, true);
+  assert.equal(
+    resavedValidation.payload.summary,
+    `${expectedParagraphs}\n\nالفقرة الثالثة: ملاحظة ختامية.`
   );
 });
 

@@ -428,6 +428,108 @@ class TestAdminPostsCRUD:
         )
         assert client.delete("/api/admin/posts/9999", headers=admin_auth_headers).status_code == 404
 
+    def test_preserves_multiline_paragraphs_and_untruncated_text_across_admin_post_endpoints(
+        self, client, admin_auth_headers
+    ):
+        raw_summary = (
+            "\n\n  \n"
+            "<b>الفقرة الأولى:</b> يسر لجنة أولياء أمور الطلاب دعوتكم للمشاركة الفاعلة في اجتماعنا الدوري لمناقشة المشاريع المدرسية الجديدة.\n"
+            "يرجى الحضور في الوقت المحدد عند القاعة الكبرى في المدرسة.\n\n\n\n"
+            "<script>alert(1)</script>الفقرة الثانية: سنستعرض خلال اللقاء خطة النشاطات اللامنهجية ومبادرات السلامة المرورية أمام البوابة الرئيسية "
+            "مع فتح باب الاقتراحات والتطوع لجميع الأهالي الكرام في مختلف الصفوف الابتدائية.\n\n"
+            "  \n"
+        )
+        expected_text = (
+            "الفقرة الأولى: يسر لجنة أولياء أمور الطلاب دعوتكم للمشاركة الفاعلة في اجتماعنا الدوري لمناقشة المشاريع المدرسية الجديدة.\n"
+            "يرجى الحضور في الوقت المحدد عند القاعة الكبرى في المدرسة.\n\n"
+            "الفقرة الثانية: سنستعرض خلال اللقاء خطة النشاطات اللامنهجية ومبادرات السلامة المرورية أمام البوابة الرئيسية "
+            "مع فتح باب الاقتراحات والتطوع لجميع الأهالي الكرام في مختلف الصفوف الابتدائية."
+        )
+        assert len(expected_text) > backend_app.POST_SUMMARY_MAX_LENGTH
+
+        create_resp = client.post(
+            "/api/admin/posts",
+            headers=admin_auth_headers,
+            json={
+                "title": "إعلان منسّق متعدد الفقرات",
+                "summary": raw_summary,
+                "category": "general",
+            },
+        )
+        assert create_resp.status_code == 201
+        created = create_resp.get_json()
+        post_id = created["id"]
+        assert created["summary"] == expected_text
+        assert created["content"] == expected_text
+        assert len(created["summary"]) > backend_app.POST_SUMMARY_MAX_LENGTH
+        assert "\n\n" in created["summary"]
+        assert "\n\n\n" not in created["summary"]
+        assert "<" not in created["summary"] and ">" not in created["summary"]
+
+        list_resp = client.get("/api/admin/posts", headers=admin_auth_headers)
+        assert list_resp.status_code == 200
+        listed_posts = list_resp.get_json()
+        listed = next(p for p in listed_posts if p["id"] == post_id)
+        assert listed["summary"] == expected_text
+        assert listed["content"] == expected_text
+        assert set(listed.keys()) == set(created.keys())
+
+        raw_updated_summary = (
+            "\n\n"
+            "تحديث مهم: تم تعديل جدول اللقاءات الصفية لهذا الأسبوع حرصاً على مشاركة أكبر عدد ممكن من أولياء الأمور.\n\n\n"
+            "<b>ملاحظة تنظيمية:</b> يرجى تعبئة استمارة التسجيل المسبقة قبل يوم الخميس، "
+            "كما يمكنكم التواصل مع مندوبي الصفوف لأي استفسارات أو مقترحات إضافية تتعلق ببرنامج الأنشطة والرحلات المدرسية القادمة.\n"
+            "نشكر لكم تعاونكم المستمر ودعمكم الدائم لطلاب المدرسة."
+            "\n\n"
+        )
+        expected_updated_text = (
+            "تحديث مهم: تم تعديل جدول اللقاءات الصفية لهذا الأسبوع حرصاً على مشاركة أكبر عدد ممكن من أولياء الأمور.\n\n"
+            "ملاحظة تنظيمية: يرجى تعبئة استمارة التسجيل المسبقة قبل يوم الخميس، "
+            "كما يمكنكم التواصل مع مندوبي الصفوف لأي استفسارات أو مقترحات إضافية تتعلق ببرنامج الأنشطة والرحلات المدرسية القادمة.\n"
+            "نشكر لكم تعاونكم المستمر ودعمكم الدائم لطلاب المدرسة."
+        )
+        assert len(expected_updated_text) > backend_app.POST_SUMMARY_MAX_LENGTH
+
+        update_resp = client.put(
+            f"/api/admin/posts/{post_id}",
+            headers=admin_auth_headers,
+            json={"summary": raw_updated_summary},
+        )
+        assert update_resp.status_code == 200
+        updated = update_resp.get_json()
+        assert updated["summary"] == expected_updated_text
+        assert updated["content"] == expected_updated_text
+
+        all_ids = [p["id"] for p in listed_posts]
+        reordered_ids = [post_id] + [pid for pid in all_ids if pid != post_id]
+        reorder_resp = client.put(
+            "/api/admin/posts/reorder",
+            headers=admin_auth_headers,
+            json={"postIds": reordered_ids},
+        )
+        assert reorder_resp.status_code == 200
+        reordered_post = next(p for p in reorder_resp.get_json() if p["id"] == post_id)
+        assert reordered_post["summary"] == expected_updated_text
+        assert reordered_post["content"] == expected_updated_text
+
+        public_feed_resp = client.get("/api/posts")
+        assert public_feed_resp.status_code == 200
+        public_post = next(p for p in public_feed_resp.get_json() if p["id"] == post_id)
+        assert len(public_post["summary"]) <= backend_app.POST_SUMMARY_MAX_LENGTH
+        assert "\n" not in public_post["summary"]
+        assert public_post["summary"].endswith("…")
+        assert public_post["content"] == expected_updated_text
+        assert "\n\n" in public_post["content"]
+
+        single_resp = client.get(f"/api/posts/{post_id}")
+        assert single_resp.status_code == 200
+        single_post = single_resp.get_json()
+        assert len(single_post["summary"]) <= backend_app.POST_SUMMARY_MAX_LENGTH
+        assert "\n" not in single_post["summary"]
+        assert single_post["summary"].endswith("…")
+        assert single_post["content"] == expected_updated_text
+        assert "\n\n" in single_post["content"]
+
 
 @pytest.mark.integration
 @pytest.mark.api

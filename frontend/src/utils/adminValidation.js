@@ -85,8 +85,9 @@ export function sanitizeAdminText(value, { allowNewlines = false } = {}) {
     return cleaned
       .split('\n')
       .map((line) => line.trim().replace(/\s+/g, ' '))
-      .filter(Boolean)
-      .join('\n');
+      .join('\n')
+      .replace(/^\n+|\n+$/g, '')
+      .replace(/\n{3,}/g, '\n\n');
   }
 
   return cleaned.trim().replace(/\s+/g, ' ');
