@@ -173,7 +173,7 @@ export async function fetchPublicEngagementForms(
 
   const endpoint =
     normalizedType !== 'all' &&
-    Object.prototype.hasOwnProperty.call(FORM_TYPE_PRIORITY, normalizedType)
+      Object.prototype.hasOwnProperty.call(FORM_TYPE_PRIORITY, normalizedType)
       ? `/api/forms?type=${encodeURIComponent(normalizedType)}`
       : '/api/forms';
 
