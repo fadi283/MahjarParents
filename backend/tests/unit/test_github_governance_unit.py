@@ -23,6 +23,7 @@ REQUIRED_LABELS = {
     "status:triage",
     "status:ready",
     "status:in-progress",
+    "status:in-review",
     "status:blocked",
     "area:frontend",
     "area:backend",
@@ -131,7 +132,8 @@ class TestGitHubGovernanceSetup:
         assert pr_template_path.is_file(), "Missing .github/pull_request_template.md"
 
         text = pr_template_path.read_text(encoding="utf-8")
-        assert "Closes #" in text
+        assert "Refs #" in text
+        assert "In Review" in text
         assert "no-issue" in text
         assert "TDD" in text
         assert "RTL" in text
@@ -180,6 +182,26 @@ class TestGitHubGovernanceSetup:
         assert "ci-failure" in bug_text
         assert "main" in bug_text
         assert "success" in bug_text and "failure" in bug_text
+
+    def test_project_governance_moves_linked_issues_to_in_review_on_merge(self):
+        gov_text = (WORKFLOWS_DIR / "project-governance.yml").read_text(encoding="utf-8")
+        assert re.search(r"types:\s*\[[^\]]*\bclosed\b[^\]]*\]", gov_text), (
+            "project-governance.yml pull_request trigger must include 'closed'"
+        )
+        assert "github.event.action == 'closed'" in gov_text
+        assert "github.event.pull_request.merged == true" in gov_text
+        assert "status:in-review" in gov_text
+        for old_status in ("status:triage", "status:ready", "status:in-progress"):
+            assert old_status in gov_text
+        assert 'state: "open"' in gov_text or "state: 'open'" in gov_text
+        assert "updateProjectV2ItemFieldValue" in gov_text
+        assert "GH_PROJECT_URL" in gov_text
+        assert "PROJECT_AUTOMATION_TOKEN" in gov_text
+        for line in gov_text.splitlines():
+            if re.match(r"^\s*if:", line):
+                assert "secrets." not in line, (
+                    f"Workflow `if:` must not reference secrets directly: {line}"
+                )
 
     def test_project_management_documentation_exists(self):
         doc_path = PROJECT_ROOT / "docs" / "PROJECT_MANAGEMENT.md"

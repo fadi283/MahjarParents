@@ -55,6 +55,11 @@
     "description": "Actively being implemented in a feature branch or PR"
   },
   {
+    "name": "status:in-review",
+    "color": "d97706",
+    "description": "Merged to main and awaiting maintainer review/verification before Done"
+  },
+  {
     "name": "status:blocked",
     "color": "5319e7",
     "description": "Blocked on another issue, external dependency, or decision"

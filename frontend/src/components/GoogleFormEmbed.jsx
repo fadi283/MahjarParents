@@ -1,6 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ENGAGEMENT_FORM_META,
+  fetchFormEmbedHeight,
+  getCachedFormEmbedHeight,
+  normalizeEmbedHeight,
   normalizeEngagementForm,
 } from '../utils/engagementForms.js';
 import ShareActions from './ShareActions.jsx';
@@ -10,15 +13,103 @@ const TOUCH_TARGET_STYLE = {
   minWidth: '44px',
 };
 
+/**
+ * Resolve optional custom iframe height override for a Google Form record.
+ */
+export function resolveEmbedIframeHeight(form) {
+  return normalizeEmbedHeight(form?.embedHeight ?? form?.embed_height);
+}
+
+/**
+ * Scroll back to the top of the embedded form only after post-submit reloads (loadCount > 1).
+ */
+export function shouldScrollOnEmbedReload(loadCount) {
+  return typeof loadCount === 'number' && Number.isFinite(loadCount) && loadCount > 1;
+}
+
+/**
+ * Build inline CSS custom properties for either an explicit height override or dynamic heights.
+ */
+export function buildEmbedIframeStyle({
+  explicitHeight = null,
+  dynamicHeights = null,
+} = {}) {
+  if (explicitHeight) {
+    return {
+      '--engagement-embed-height': `${explicitHeight}px`,
+      minHeight: `${explicitHeight}px`,
+    };
+  }
+  if (dynamicHeights?.desktopHeight && dynamicHeights?.mobileHeight) {
+    return {
+      '--engagement-embed-height-desktop': `${dynamicHeights.desktopHeight}px`,
+      '--engagement-embed-height-mobile': `${dynamicHeights.mobileHeight}px`,
+    };
+  }
+  return undefined;
+}
+
 export default function GoogleFormEmbed({ form, className = '', shareBaseUrl }) {
   const resolved = normalizeEngagementForm(form);
+  const customHeight = resolveEmbedIframeHeight(resolved);
+  const resolvedFormId = resolved?.id ?? null;
+  const resolvedEmbedUrl = resolved?.embedUrl ?? null;
+
   const [isLoaded, setIsLoaded] = useState(false);
+  const [dynamicHeights, setDynamicHeights] = useState(() =>
+    !customHeight && resolvedFormId !== null
+      ? getCachedFormEmbedHeight(resolvedFormId)
+      : null
+  );
+  const wrapperRef = useRef(null);
+  const loadCountRef = useRef(0);
 
   useEffect(() => {
     setIsLoaded(false);
-  }, [resolved?.embedUrl]);
+    loadCountRef.current = 0;
+  }, [resolvedEmbedUrl]);
+
+  useEffect(() => {
+    if (
+      customHeight ||
+      resolvedFormId === null ||
+      typeof fetch !== 'function'
+    ) {
+      setDynamicHeights(null);
+      return undefined;
+    }
+
+    const cached = getCachedFormEmbedHeight(resolvedFormId);
+    if (cached) {
+      setDynamicHeights(cached);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setDynamicHeights(null);
+    const controller =
+      typeof AbortController === 'function' ? new AbortController() : null;
+
+    fetchFormEmbedHeight(resolvedFormId, fetch, {
+      signal: controller?.signal,
+    }).then((result) => {
+      if (!cancelled && result) {
+        setDynamicHeights(result);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      controller?.abort();
+    };
+  }, [resolvedFormId, resolvedEmbedUrl, customHeight]);
 
   if (!resolved) return null;
+
+  const iframeStyle = buildEmbedIframeStyle({
+    explicitHeight: customHeight,
+    dynamicHeights,
+  });
 
   const meta = ENGAGEMENT_FORM_META[resolved.formType] ?? {
     label: resolved.formType,
@@ -35,6 +126,7 @@ export default function GoogleFormEmbed({ form, className = '', shareBaseUrl }) 
 
   return (
     <div
+      ref={wrapperRef}
       dir="rtl"
       className={wrapperClassName}
       data-form-id={String(resolved.id)}
@@ -75,7 +167,18 @@ export default function GoogleFormEmbed({ form, className = '', shareBaseUrl }) 
           referrerPolicy="strict-origin-when-cross-origin"
           sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox"
           className="engagement-embed__iframe"
-          onLoad={() => setIsLoaded(true)}
+          style={iframeStyle}
+          onLoad={() => {
+            loadCountRef.current += 1;
+            setIsLoaded(true);
+            if (
+              shouldScrollOnEmbedReload(loadCountRef.current) &&
+              wrapperRef.current &&
+              typeof wrapperRef.current.scrollIntoView === 'function'
+            ) {
+              wrapperRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+          }}
         />
       </div>
 

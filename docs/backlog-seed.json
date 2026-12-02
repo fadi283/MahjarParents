@@ -101,7 +101,7 @@
     "state": "open",
     "title": "[EPIC] Epic 4: Future Enhancements & Editorial Additions",
     "labels": ["type:epic", "priority:p2", "status:ready", "area:frontend", "area:backend"],
-    "body": "### Goal & Business Value\nEnhance the Admin CMS editorial workflow so committee editors can prepare announcement drafts safely, toggle public visibility without deleting posts, and preserve multi-line paragraph breaks across editing and display.\n\n### Scope & Requirements (FR / NFR)\n- **Story 4.1:** Announcement Draft & Publishing Workflow\n- **Story 4.2:** Toggle Announcement Visibility on Platform\n- **Story 4.3:** Preserve Announcement Line Breaks & Paragraphs\n- **Guardrails:** Red-Green-Refactor TDD, RTL & `>= 44x44px` touch targets, bounded public caches, backward-compatible storage migrations across JSON, SQLite, and PostgreSQL.\n\n### Success Criteria\n- All 3 child Stories and 6 Tasks implemented via TDD and verified in CI.\n- Zero regressions in public feed performance or free-tier budgets."
+    "body": "### Goal & Business Value\nEnhance the Admin CMS editorial workflow, engagement sharing navigation, and project governance automation so committee editors can prepare announcement drafts safely, parents land directly on shared forms, and merged PRs transition linked tasks cleanly to In Review.\n\n### Scope & Requirements (FR / NFR)\n- **Story 4.1:** Announcement Draft & Publishing Workflow\n- **Story 4.2:** Toggle Announcement Visibility on Platform\n- **Story 4.3:** Preserve Announcement Line Breaks & Paragraphs\n- **Story 4.4:** Direct Deep-Link Navigation to Shared Engagement Forms\n- **Story 4.5:** Automated Post-Merge In-Review Workflow & Task Intake Governance\n- **Guardrails:** Red-Green-Refactor TDD, RTL & `>= 44x44px` touch targets, bounded public caches, backward-compatible storage migrations across JSON, SQLite, and PostgreSQL.\n\n### Success Criteria\n- All 5 child Stories and 12 Tasks implemented via TDD and verified in CI.\n- Zero regressions in public feed performance or free-tier budgets."
   },
   {
     "key": "story-4.1",
@@ -201,5 +201,59 @@
     "title": "[TASK] Task 4.3.4: Truncated Announcement Preview in Admin List & Full Text in Editor",
     "labels": ["type:task", "priority:p1", "status:ready", "area:frontend"],
     "body": "### Task Description\nUpdate the published announcements list at the bottom of `frontend/src/components/admin/PostsAdminPanel.jsx` (`.admin-item__desc`) to display a concise truncated preview (with clean ellipsis `…` while preserving RTL readability and line breaks within the preview) instead of dumping the full multi-thousand-character post body into each list row. Ensure clicking «تعديل» (`handleStartEdit` -> `buildPostFormState`) continues loading the complete, untruncated multi-line text (`resolvePostFullText(post)`, preferring `post.content` over `post.summary`) into the `#post-summary` editor textarea.\n\n### Definition of Done\n- [ ] Failing TDD Vitest tests in `frontend/src/__tests__/components/AdminView.test.jsx` verifying long announcements show a shortened preview in the bottom admin list while clicking Edit loads the full untruncated text with paragraphs into the editor textarea (Red)\n- [ ] Short preview truncation helper and RTL mobile-first styling implemented in `PostsAdminPanel.jsx` and `frontend/src/styles.css`\n- [ ] `npm run test:frontend:fast` passes (Green)"
+  },
+  {
+    "key": "story-4.4",
+    "type": "story",
+    "parent": "epic-4",
+    "state": "open",
+    "title": "[STORY] Story 4.4: Direct Deep-Link Navigation to Shared Engagement Forms",
+    "labels": ["type:story", "priority:p1", "status:ready", "area:frontend"],
+    "body": "### User Story\nAs a parent opening a shared engagement form link, I want the link to open the Engagement page, activate the specific shared form, and scroll directly to that form instead of leaving me at the top of the page so I can fill it out immediately.\n\n### Acceptance Criteria\n- [ ] Opening `#form-<id>` or `?form=<id>` routes directly to the Engagement page (`التواصل والتفاعل مع اللجنة`).\n- [ ] Selected form ID is preserved across asynchronous `/api/forms` hydration without being cleared before live data loads.\n- [ ] The shared form's embedded Google Form stage opens automatically and scrolls directly into view with sticky navigation bar clearance.\n- [ ] The embedded Google Form iframe expands to fit the full form height on desktop and mobile without requiring an inner vertical scrollbar, and scrolls back to the top of the form on post-submit reload."
+  },
+  {
+    "key": "task-4.4.1",
+    "type": "task",
+    "parent": "story-4.4",
+    "state": "open",
+    "title": "[TASK] Task 4.4.1: Auto-Open & Scroll Directly to Shared Engagement Form on Deep-Link Load",
+    "labels": ["type:task", "priority:p1", "status:ready", "area:frontend"],
+    "body": "### Task Description\nUpdate `frontend/src/App.jsx`, `frontend/src/components/EngagementSection.jsx`, and `frontend/src/styles.css` so opening a shared engagement form link (`#form-<id>` or `?form=<id>`) switches to the Engagement page, preserves selection while `/api/forms` is hydrating, mounts the embedded Google Form stage (`#form-embed-<id>`), and scrolls directly to the embedded form with sticky-nav `scroll-margin-top` clearance.\n\n### Definition of Done\n- [ ] Failing frontend tests in `frontend/src/__tests__/components/EngagementSection.test.jsx` written first (Red)\n- [ ] `App.jsx`, `EngagementSection.jsx`, and `styles.css` updated preserving RTL and `>= 44x44px` touch targets\n- [ ] `npm run test:frontend:fast` and `npm --prefix frontend run build:verify` pass (Green)"
+  },
+  {
+    "key": "task-4.4.2",
+    "type": "task",
+    "parent": "story-4.4",
+    "state": "open",
+    "title": "[TASK] Task 4.4.2: Dynamic Full-Height Embedded Google Form Without Inner Scrollbar",
+    "labels": ["type:task", "priority:p1", "status:ready", "area:frontend", "area:backend"],
+    "body": "### Task Description\nAdd SSRF-hardened `backend/form_height.py` and bounded-cached `GET /api/forms/<id>/embed-height` estimation endpoint in `backend/app.py` (with safe margin), and update `frontend/src/utils/engagementForms.js`, `frontend/src/components/GoogleFormEmbed.jsx`, and `frontend/src/styles.css` so each embedded Google Form dynamically adjusts to its exact desktop/mobile height without requiring an inner iframe scrollbar, preserves fallback scrollability for unusually tall forms, and smoothly scrolls back to the top of the form container when the iframe reloads after submission.\n\n### Definition of Done\n- [ ] Failing backend unit/integration tests (`backend/tests/unit/test_form_height_unit.py`, `backend/tests/integration/test_form_height_api.py`) and frontend TDD tests (`frontend/src/__tests__/components/EngagementSection.test.jsx`) written first (Red)\n- [ ] `form_height.py`, `app.py`, `engagementForms.js`, `GoogleFormEmbed.jsx`, and `styles.css` implemented preserving RTL, bounded caches, and `>= 44x44px` touch targets\n- [ ] Targeted backend tests, `npm run test:frontend:fast`, and `npm --prefix frontend run build:verify` pass (Green)"
+  },
+  {
+    "key": "story-4.5",
+    "type": "story",
+    "parent": "epic-4",
+    "state": "open",
+    "title": "[STORY] Story 4.5: Automated Post-Merge In-Review Workflow & Task Intake Governance",
+    "labels": ["type:story", "priority:p2", "status:ready", "area:ci-cd", "area:docs"],
+    "body": "### User Story\nAs the project maintainer, I want every new request checked against existing open tasks (creating one under the right Story if missing) and linked tasks moved automatically to `In Review` after a PR merges so my backlog and review board stay accurate without manual updates.\n\n### Acceptance Criteria\n- [ ] Workspace rules and skills require checking for a matching open task on every new request and adding a new task under its appropriate Story when none exists.\n- [ ] `.github/labels.json` defines `status:in-review` and `.github/pull_request_template.md` defaults to `Refs #`.\n- [ ] Merging a PR into `main` transitions linked issues to `status:in-review` (reopening if auto-closed) and updates GitHub Projects v2 Status to `In Review` when configured."
+  },
+  {
+    "key": "task-4.5.1",
+    "type": "task",
+    "parent": "story-4.5",
+    "state": "open",
+    "title": "[TASK] Task 4.5.1: Move Linked Issues to In Review Automatically After PR Merge",
+    "labels": ["type:task", "priority:p2", "status:ready", "area:ci-cd", "area:docs"],
+    "body": "### Task Description\nAdd `status:in-review` to `.github/labels.json`, extend `.github/workflows/project-governance.yml` with a post-merge job that keeps linked issues open, applies `status:in-review` (removing `status:triage`, `status:ready`, `status:in-progress`), and moves the linked item to the `In Review` column on GitHub Projects v2 when `GH_PROJECT_URL` and `PROJECT_AUTOMATION_TOKEN` are configured. Update `.github/pull_request_template.md` and `docs/PROJECT_MANAGEMENT.md`.\n\n### Definition of Done\n- [ ] Failing unit tests in `backend/tests/unit/test_github_governance_unit.py` written first (Red)\n- [ ] `.github/labels.json`, `project-governance.yml`, `pull_request_template.md`, and `PROJECT_MANAGEMENT.md` updated\n- [ ] Targeted governance & backlog unit tests pass (Green)"
+  },
+  {
+    "key": "task-4.5.2",
+    "type": "task",
+    "parent": "story-4.5",
+    "state": "open",
+    "title": "[TASK] Task 4.5.2: Enforce Automatic Backlog Check & Story Task Creation on New Requests",
+    "labels": ["type:task", "priority:p2", "status:ready", "area:docs"],
+    "body": "### Task Description\nUpdate `AGENTS.md`, `.agents/skills/mahjar-task-preflight/SKILL.md`, and `.agents/skills/mahjar-github-pm/SKILL.md` so every new request triggers an open-task check first and automatically adds a new task under the appropriate Story (or creates a Story + Task under the relevant open Epic) when no matching open task exists, using `Refs #<n>` in PRs for post-merge `In Review` tracking.\n\n### Definition of Done\n- [ ] `AGENTS.md`, `mahjar-task-preflight/SKILL.md`, and `mahjar-github-pm/SKILL.md` updated consistently\n- [ ] Backlog manifest validation (`scripts/github_backlog.py sync --dry-run`) and governance unit tests pass"
   }
 ]
