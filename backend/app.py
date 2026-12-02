@@ -77,10 +77,18 @@ from platform_security import (
     sanitize_error_value,
 )
 from post_preview import build_post_preview_html
+from form_height import (
+    DEFAULT_DESKTOP_EMBED_HEIGHT,
+    DEFAULT_MOBILE_EMBED_HEIGHT,
+    SAFE_MARGIN_DESKTOP_PX,
+    SAFE_MARGIN_MOBILE_PX,
+    estimate_google_form_heights,
+)
 
 COMMITTEE_CACHE_TTL_SECONDS = 300
 POSTS_CACHE_TTL_SECONDS = 300
 FORMS_CACHE_TTL_SECONDS = 300
+FORM_HEIGHT_CACHE_TTL_SECONDS = 900
 MAX_CACHE_RESPONSE_ENTRIES = 256
 MAX_CACHED_MEDIA_ASSET_BYTES = 256 * 1024
 MAX_CACHED_MEDIA_ASSETS = 64
@@ -718,6 +726,8 @@ _forms_cache = {
     "generation": 0,
 }
 _forms_cache_lock = threading.Lock()
+_form_height_cache: dict[tuple[int | None, int, str], tuple[dict, float]] = {}
+_form_height_cache_lock = threading.Lock()
 
 
 def clear_forms_cache():
@@ -728,6 +738,8 @@ def clear_forms_cache():
         _forms_cache["expires_at"] = 0.0
         _forms_cache["store_id"] = None
         _forms_cache["generation"] += 1
+    with _form_height_cache_lock:
+        _form_height_cache.clear()
 
 
 def load_forms():
@@ -1851,6 +1863,85 @@ def create_app(test_config=None):
             }),
             200,
         )
+
+    @flask_app.route("/api/forms/<int:form_id>/embed-height", methods=["GET"])
+    def get_public_form_embed_height(form_id: int):
+        active_forms = _get_cached_active_forms()
+        matched_form = next(
+            (item for item in active_forms if str(item.get("id")) == str(form_id)),
+            None,
+        )
+        if matched_form is None:
+            return (
+                jsonify({
+                    "error": "Form not found.",
+                    "code": "FORM_NOT_FOUND",
+                }),
+                404,
+            )
+
+        embed_url = matched_form.get("embedUrl") or matched_form.get("canonicalUrl") or ""
+        cache_key = (_current_store_id(), int(form_id), embed_url)
+        now = time.monotonic()
+
+        with _form_height_cache_lock:
+            cached = _form_height_cache.get(cache_key)
+            if cached is not None and now < cached[1]:
+                resp = jsonify(cached[0])
+                resp.headers["Cache-Control"] = "public, max-age=600, stale-while-revalidate=60"
+                return resp, 200
+
+        estimator = current_app.config.get("FORM_HEIGHT_ESTIMATOR") or estimate_google_form_heights
+        estimated = None
+        try:
+            estimated = estimator(embed_url)
+        except Exception:
+            estimated = None
+
+        if (
+            isinstance(estimated, dict)
+            and estimated.get("estimated") is True
+            and isinstance(estimated.get("desktopHeight"), int)
+            and isinstance(estimated.get("mobileHeight"), int)
+        ):
+            payload = {
+                "formId": form_id,
+                "desktopHeight": estimated["desktopHeight"],
+                "mobileHeight": estimated["mobileHeight"],
+                "questionCount": estimated.get("questionCount"),
+                "safeMarginPx": estimated.get(
+                    "safeMarginPx",
+                    {
+                        "desktop": SAFE_MARGIN_DESKTOP_PX,
+                        "mobile": SAFE_MARGIN_MOBILE_PX,
+                    },
+                ),
+                "estimated": True,
+            }
+            with _form_height_cache_lock:
+                _cache_bounded_response(
+                    _form_height_cache,
+                    cache_key,
+                    (payload, time.monotonic() + FORM_HEIGHT_CACHE_TTL_SECONDS),
+                )
+            resp = jsonify(payload)
+            resp.headers["Cache-Control"] = "public, max-age=600, stale-while-revalidate=60"
+            return resp, 200
+
+        fallback_payload = {
+            "formId": form_id,
+            "desktopHeight": DEFAULT_DESKTOP_EMBED_HEIGHT,
+            "mobileHeight": DEFAULT_MOBILE_EMBED_HEIGHT,
+            "questionCount": None,
+            "safeMarginPx": {
+                "desktop": SAFE_MARGIN_DESKTOP_PX,
+                "mobile": SAFE_MARGIN_MOBILE_PX,
+            },
+            "estimated": False,
+        }
+        resp = jsonify(fallback_payload)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp, 200
 
     @flask_app.route("/api/forms/<form_type>", methods=["GET"])
     def get_public_forms_by_type(form_type: str):

@@ -16,7 +16,10 @@ import {
   writeCachedPublicSnapshot,
 } from './utils/publicApi.js';
 import { enforceDocumentRtl, RTL_ROOT_ATTRIBUTES } from './utils/rtlLayout.js';
-import { parsePostIdFromLocation } from './utils/whatsappShare.js';
+import {
+  parseFormIdFromLocation,
+  parsePostIdFromLocation,
+} from './utils/whatsappShare.js';
 import './styles.css';
 
 const PAGE_IDS = PAGES.map((p) => p.id);
@@ -45,6 +48,9 @@ export function resolvePageFromLocation(loc) {
     loc ?? (typeof window !== 'undefined' ? window.location : null);
   if (parsePostIdFromLocation(resolvedLoc)) {
     return 'announcements';
+  }
+  if (parseFormIdFromLocation(resolvedLoc)) {
+    return 'engagement';
   }
   return resolvePageFromHash(resolvedLoc?.hash ?? '');
 }
@@ -115,6 +121,9 @@ export default function App({
   const [postsHydrating, setPostsHydrating] = useState(
     () => usesDefaultPosts && typeof fetch === 'function'
   );
+  const [formsHydrating, setFormsHydrating] = useState(
+    () => usesDefaultForms && typeof fetch === 'function'
+  );
   const [publicHydrationStatus, setPublicHydrationStatus] = useState(() =>
     requiresRemoteBootstrap && !initialSnapshot ? 'loading' : 'ready'
   );
@@ -170,6 +179,9 @@ export default function App({
     if (usesDefaultPosts) {
       setPostsHydrating(true);
     }
+    if (usesDefaultForms) {
+      setFormsHydrating(true);
+    }
 
     const applyHydratedResult = ({
       members: fetchedMembers,
@@ -203,6 +215,7 @@ export default function App({
       }
       if (Array.isArray(fetchedForms)) {
         setLiveForms(fetchedForms);
+        setFormsHydrating(false);
       }
       if (
         Array.isArray(fetchedMembers) ||
@@ -269,6 +282,7 @@ export default function App({
       } finally {
         if (!cancelled) {
           setPostsHydrating(false);
+          setFormsHydrating(false);
         }
       }
     }
@@ -404,6 +418,7 @@ export default function App({
   const handleManualRetry = useCallback(() => {
     setPublicHydrationStatus('loading');
     setPostsHydrating(true);
+    setFormsHydrating(true);
     setRetryAttempt((prev) => prev + 1);
   }, []);
 
@@ -474,7 +489,14 @@ export default function App({
                 isLoadingPost={postsHydrating}
               />
             )}
-            {page === 'engagement' && <EngagementSection forms={liveForms} members={liveMembers} />}
+            {page === 'engagement' && (
+              <EngagementSection
+                forms={liveForms}
+                members={liveMembers}
+                shareBaseUrl={shareBaseUrl}
+                isHydrating={formsHydrating}
+              />
+            )}
             {page === 'committee' && <CommitteeDirectory members={liveMembers} />}
           </>
         )}

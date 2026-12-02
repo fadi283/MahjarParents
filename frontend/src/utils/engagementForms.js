@@ -32,6 +32,31 @@ export const FORM_TYPE_PRIORITY = {
   event_registration: 3,
 };
 
+export const MIN_EMBED_IFRAME_HEIGHT = 400;
+export const MAX_EMBED_IFRAME_HEIGHT = 5000;
+
+/**
+ * Normalize an optional custom iframe height (in px) within safe layout bounds.
+ * Accepts integers or digit-only strings between 400 and 5000; returns null otherwise.
+ */
+export function normalizeEmbedHeight(rawHeight) {
+  if (typeof rawHeight === 'number') {
+    if (!Number.isInteger(rawHeight)) return null;
+    return rawHeight >= MIN_EMBED_IFRAME_HEIGHT && rawHeight <= MAX_EMBED_IFRAME_HEIGHT
+      ? rawHeight
+      : null;
+  }
+  if (typeof rawHeight === 'string') {
+    const trimmed = rawHeight.trim();
+    if (!/^\d+$/.test(trimmed)) return null;
+    const parsed = Number(trimmed);
+    return parsed >= MIN_EMBED_IFRAME_HEIGHT && parsed <= MAX_EMBED_IFRAME_HEIGHT
+      ? parsed
+      : null;
+  }
+  return null;
+}
+
 /**
  * Validate, sanitize, and normalize a single Google Form configuration record.
  * Returns null for inactive, untrusted, malformed, or XSS-only records.
@@ -82,6 +107,7 @@ export function normalizeEngagementForm(raw) {
       : null;
 
   const id = raw.id ?? urlCheck.formId;
+  const embedHeight = normalizeEmbedHeight(raw.embedHeight ?? raw.embed_height);
 
   return {
     id,
@@ -95,6 +121,7 @@ export function normalizeEngagementForm(raw) {
     formId: urlCheck.formId,
     active: true,
     displayOrder,
+    embedHeight,
   };
 }
 
@@ -198,4 +225,89 @@ export async function fetchPublicEngagementForms(
       : [];
 
   return normalizeAndFilterEngagementForms(rawList, normalizedType);
+}
+
+const MAX_EMBED_HEIGHT_CACHE_ENTRIES = 64;
+const _embedHeightCache = new Map();
+
+export function clearFormEmbedHeightCache() {
+  _embedHeightCache.clear();
+}
+
+export function getCachedFormEmbedHeight(
+  formId,
+  baseUrl = resolveApiBaseUrl()
+) {
+  if (formId === null || formId === undefined) return null;
+  const key = `${String(baseUrl || '').trim()}:${String(formId).trim()}`;
+  return _embedHeightCache.get(key) ?? null;
+}
+
+/**
+ * Fetch dynamic per-form desktop & mobile iframe heights from Flask (bounded client cache).
+ */
+export async function fetchFormEmbedHeight(
+  formId,
+  fetchImpl = globalThis.fetch,
+  { baseUrl = resolveApiBaseUrl(), signal, useCache = true } = {}
+) {
+  const idStr =
+    formId !== null && formId !== undefined ? String(formId).trim() : '';
+  if (!idStr || typeof fetchImpl !== 'function') {
+    return null;
+  }
+
+  const cacheKey = `${String(baseUrl || '').trim()}:${idStr}`;
+  if (useCache && _embedHeightCache.has(cacheKey)) {
+    return _embedHeightCache.get(cacheKey);
+  }
+
+  try {
+    const response = await fetchImpl(
+      buildApiUrl(`/api/forms/${encodeURIComponent(idStr)}/embed-height`, baseUrl),
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+        },
+        signal,
+      }
+    );
+
+    if (!response || !response.ok) {
+      return null;
+    }
+
+    const payload = await response.json();
+    const desktopHeight = normalizeEmbedHeight(
+      payload?.desktopHeight ?? payload?.desktop_height
+    );
+    const mobileHeight = normalizeEmbedHeight(
+      payload?.mobileHeight ?? payload?.mobile_height
+    );
+    if (!desktopHeight || !mobileHeight) {
+      return null;
+    }
+
+    const result = {
+      desktopHeight,
+      mobileHeight,
+      estimated: Boolean(payload?.estimated),
+    };
+
+    if (useCache && result.estimated) {
+      if (
+        !_embedHeightCache.has(cacheKey) &&
+        _embedHeightCache.size >= MAX_EMBED_HEIGHT_CACHE_ENTRIES
+      ) {
+        const oldestKey = _embedHeightCache.keys().next().value;
+        _embedHeightCache.delete(oldestKey);
+      }
+      _embedHeightCache.set(cacheKey, result);
+    }
+
+    return result;
+  } catch {
+    return null;
+  }
 }

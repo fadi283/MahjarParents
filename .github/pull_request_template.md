@@ -1,8 +1,8 @@
 ## Linked Issue
 
-<!-- Link at least one GitHub Issue so it moves on the Project board and closes automatically on merge. -->
+<!-- Link at least one GitHub Issue with `Refs #12` so merging moves it to `In Review` (keeps it open until manually closed to `Done`). -->
 <!-- For trivial chores without an issue, add the `no-issue` label to this PR. -->
-Closes #
+Refs #
 
 ## Change Type
 

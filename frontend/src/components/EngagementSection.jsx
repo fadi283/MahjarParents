@@ -30,22 +30,124 @@ export function isCardActivationKey(key) {
   return key === 'Enter' || key === ' ';
 }
 
+export function resolveInitialFormSelection(
+  initialSelectedFormId = null,
+  locationObj = undefined
+) {
+  if (initialSelectedFormId !== null && initialSelectedFormId !== undefined) {
+    return { formId: initialSelectedFormId, shouldAutoScroll: false };
+  }
+  const resolvedLocation =
+    locationObj !== undefined
+      ? locationObj
+      : typeof window !== 'undefined'
+        ? window.location
+        : null;
+  const parsed = resolvedLocation
+    ? parseFormIdFromLocation(resolvedLocation)
+    : null;
+  return {
+    formId: parsed,
+    shouldAutoScroll: parsed !== null && parsed !== undefined,
+  };
+}
+
+export function shouldClearSelectedForm(
+  visibleForms = [],
+  selectedFormId = null,
+  isHydrating = false
+) {
+  if (
+    isHydrating ||
+    selectedFormId === null ||
+    selectedFormId === undefined
+  ) {
+    return false;
+  }
+  return !visibleForms.some(
+    (item) => String(item.id) === String(selectedFormId)
+  );
+}
+
+export function scheduleScrollToEngagementEmbed(
+  element,
+  { behavior = 'smooth', scheduleFrame, cancelFrame, onScrolled } = {}
+) {
+  if (!element || typeof element.scrollIntoView !== 'function') {
+    return () => {};
+  }
+
+  let cancelled = false;
+  let frameId1 = null;
+  let frameId2 = null;
+
+  const performScroll = () => {
+    if (cancelled) return;
+    element.scrollIntoView({ behavior, block: 'start' });
+    if (typeof onScrolled === 'function') {
+      onScrolled();
+    }
+  };
+
+  if (typeof scheduleFrame === 'function') {
+    frameId1 = scheduleFrame(performScroll);
+    return () => {
+      cancelled = true;
+      if (frameId1 !== null && typeof cancelFrame === 'function') {
+        cancelFrame(frameId1);
+      }
+    };
+  }
+
+  if (
+    scheduleFrame === undefined &&
+    typeof window !== 'undefined' &&
+    typeof window.requestAnimationFrame === 'function'
+  ) {
+    const cancelRaf =
+      typeof cancelFrame === 'function'
+        ? cancelFrame
+        : typeof window.cancelAnimationFrame === 'function'
+          ? window.cancelAnimationFrame.bind(window)
+          : null;
+
+    frameId1 = window.requestAnimationFrame(() => {
+      if (cancelled) return;
+      frameId2 = window.requestAnimationFrame(performScroll);
+    });
+
+    return () => {
+      cancelled = true;
+      if (cancelRaf) {
+        if (frameId1 !== null) cancelRaf(frameId1);
+        if (frameId2 !== null) cancelRaf(frameId2);
+      }
+    };
+  }
+
+  performScroll();
+  return () => {
+    cancelled = true;
+  };
+}
+
 export default function EngagementSection({
   forms = [],
   members = [],
   initialSelectedFormId = null,
   shareBaseUrl,
   onSelectForm,
+  isHydrating = false,
 }) {
+  const initialSelectionRef = useRef(null);
+  if (initialSelectionRef.current === null) {
+    initialSelectionRef.current = resolveInitialFormSelection(initialSelectedFormId);
+  }
   const [selectedFormId, setSelectedFormId] = useState(
-    () =>
-      initialSelectedFormId ??
-      (typeof window !== 'undefined'
-        ? parseFormIdFromLocation(window.location)
-        : null)
+    () => initialSelectionRef.current.formId
   );
   const embedStageRef = useRef(null);
-  const shouldScrollToEmbedRef = useRef(false);
+  const shouldScrollToEmbedRef = useRef(initialSelectionRef.current.shouldAutoScroll);
 
   useEffect(() => {
     if (typeof window === 'undefined' || initialSelectedFormId !== null) {
@@ -54,7 +156,24 @@ export default function EngagementSection({
 
     const syncFromLocation = () => {
       const formIdFromLocation = parseFormIdFromLocation(window.location);
-      setSelectedFormId(formIdFromLocation);
+      if (formIdFromLocation !== null) {
+        shouldScrollToEmbedRef.current = true;
+      }
+      setSelectedFormId((prev) => {
+        if (
+          formIdFromLocation !== null &&
+          prev !== null &&
+          String(prev) === String(formIdFromLocation) &&
+          embedStageRef.current
+        ) {
+          scheduleScrollToEngagementEmbed(embedStageRef.current, {
+            onScrolled: () => {
+              shouldScrollToEmbedRef.current = false;
+            },
+          });
+        }
+        return formIdFromLocation;
+      });
     };
 
     window.addEventListener('hashchange', syncFromLocation);
@@ -67,31 +186,38 @@ export default function EngagementSection({
 
   const visibleForms = normalizeAndFilterEngagementForms(forms, 'all');
   const selectedForm = resolveSelectedEngagementForm(visibleForms, selectedFormId);
+  const selectedFormKey = selectedForm ? String(selectedForm.id) : null;
 
   useEffect(() => {
-    if (selectedFormId === null || selectedFormId === undefined) return;
-    const stillVisible = visibleForms.some(
-      (item) => String(item.id) === String(selectedFormId)
-    );
-    if (!stillVisible) {
+    if (shouldClearSelectedForm(visibleForms, selectedFormId, isHydrating)) {
       setSelectedFormId(null);
     }
-  }, [visibleForms, selectedFormId]);
+  }, [visibleForms, selectedFormId, isHydrating]);
 
   useEffect(() => {
-    if (shouldScrollToEmbedRef.current && selectedForm && embedStageRef.current) {
-      shouldScrollToEmbedRef.current = false;
-      embedStageRef.current.scrollIntoView?.({
-        behavior: 'smooth',
-        block: 'start',
-      });
+    if (!shouldScrollToEmbedRef.current || !selectedFormKey || !embedStageRef.current) {
+      return undefined;
     }
-  }, [selectedForm]);
+    return scheduleScrollToEngagementEmbed(embedStageRef.current, {
+      onScrolled: () => {
+        shouldScrollToEmbedRef.current = false;
+      },
+    });
+  }, [selectedFormKey]);
 
   const handleSelectForm = (form) => {
     if (!form) return;
+    const nextFormKey = String(form.id);
     shouldScrollToEmbedRef.current = true;
-    setSelectedFormId(form.id);
+    if (selectedFormKey === nextFormKey && embedStageRef.current) {
+      scheduleScrollToEngagementEmbed(embedStageRef.current, {
+        onScrolled: () => {
+          shouldScrollToEmbedRef.current = false;
+        },
+      });
+    } else {
+      setSelectedFormId(form.id);
+    }
     if (
       typeof window !== 'undefined' &&
       initialSelectedFormId === null &&
@@ -99,7 +225,13 @@ export default function EngagementSection({
       form.id !== undefined
     ) {
       const targetHash = `#form-${encodeURIComponent(String(form.id).trim())}`;
-      if (window.location.hash !== targetHash) {
+      const params = new URLSearchParams(window.location.search || '');
+      if (params.has('form')) {
+        params.delete('form');
+        const nextQuery = params.toString();
+        const nextUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${targetHash}`;
+        window.history.replaceState(null, '', nextUrl);
+      } else if (window.location.hash !== targetHash) {
         window.history.replaceState(null, '', targetHash);
       }
     }
@@ -300,9 +432,11 @@ export default function EngagementSection({
             })}
           </div>
 
-          {selectedForm && (
+          {selectedForm ? (
             <div
               ref={embedStageRef}
+              id={`form-embed-${String(selectedForm.id).trim()}`}
+              data-form-id={String(selectedForm.id)}
               className="engagement-section__embed-stage"
             >
               <GoogleFormEmbed
@@ -310,6 +444,21 @@ export default function EngagementSection({
                 shareBaseUrl={shareBaseUrl}
               />
             </div>
+          ) : (
+            selectedFormId !== null &&
+            selectedFormId !== undefined &&
+            isHydrating && (
+              <div
+                ref={embedStageRef}
+                className="engagement-section__embed-stage"
+                role="status"
+                aria-live="polite"
+              >
+                <p className="engagement-embed__loading">
+                  جاري تحميل النموذج المطلوب...
+                </p>
+              </div>
+            )
           )}
         </>
       )}

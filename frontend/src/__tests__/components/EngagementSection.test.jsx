@@ -5,17 +5,30 @@ import path from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
+  clearFormEmbedHeightCache,
   ENGAGEMENT_FORM_TYPES,
+  fetchFormEmbedHeight,
   fetchPublicEngagementForms,
   normalizeAndFilterEngagementForms,
+  normalizeEmbedHeight,
   normalizeEngagementForm,
 } from '../../utils/engagementForms.js';
-import GoogleFormEmbed from '../../components/GoogleFormEmbed.jsx';
+import GoogleFormEmbed, {
+  buildEmbedIframeStyle,
+  resolveEmbedIframeHeight,
+  shouldScrollOnEmbedReload,
+} from '../../components/GoogleFormEmbed.jsx';
 import EngagementSection, {
   isCardActivationKey,
+  resolveInitialFormSelection,
   resolveSelectedEngagementForm,
+  scheduleScrollToEngagementEmbed,
+  shouldClearSelectedForm,
 } from '../../components/EngagementSection.jsx';
-import App, { resolvePageFromHash } from '../../App.jsx';
+import App, {
+  resolvePageFromHash,
+  resolvePageFromLocation,
+} from '../../App.jsx';
 
 const sampleForms = [
   {
@@ -734,4 +747,366 @@ test('styles.css defines mobile-first grid, desktop breakpoints, and responsive 
     /\.direct-contact__btn\s*\{[^}]*min-height:\s*(?:4[4-9]|[5-9]\d)px/s,
     'Direct contact buttons must enforce accessible >= 44px height in CSS'
   );
+});
+
+// 8. Direct deep-link navigation & auto-scroll to shared engagement form
+test('resolvePageFromLocation routes #form-<id> and ?form=<id> to engagement while keeping posts on announcements', () => {
+  assert.equal(resolvePageFromLocation({ hash: '#form-3', search: '' }), 'engagement');
+  assert.equal(resolvePageFromLocation({ hash: '', search: '?form=3' }), 'engagement');
+  assert.equal(
+    resolvePageFromLocation('https://mahjar.example.org/?form=3'),
+    'engagement'
+  );
+  assert.equal(resolvePageFromLocation({ hash: '#post-1', search: '' }), 'announcements');
+  assert.equal(
+    resolvePageFromLocation({ pathname: '/posts/1', hash: '', search: '' }),
+    'announcements'
+  );
+});
+
+test('resolveInitialFormSelection and shouldClearSelectedForm preserve shared form deep-links across async hydration', () => {
+  assert.deepEqual(
+    resolveInitialFormSelection(null, { hash: '#form-3', search: '' }),
+    { formId: '3', shouldAutoScroll: true }
+  );
+  assert.deepEqual(
+    resolveInitialFormSelection(null, { hash: '', search: '?form=2' }),
+    { formId: '2', shouldAutoScroll: true }
+  );
+  assert.deepEqual(
+    resolveInitialFormSelection(null, { hash: '', search: '' }),
+    { formId: null, shouldAutoScroll: false }
+  );
+  assert.deepEqual(
+    resolveInitialFormSelection(2, { hash: '#form-3', search: '' }),
+    { formId: 2, shouldAutoScroll: false }
+  );
+
+  // Must NOT wipe a deep-linked non-default form ID while /api/forms is still hydrating
+  assert.equal(shouldClearSelectedForm(sampleForms, '99', true), false);
+  assert.equal(shouldClearSelectedForm(sampleForms, '99', false), true);
+  assert.equal(shouldClearSelectedForm(sampleForms, '2', false), false);
+  assert.equal(shouldClearSelectedForm(sampleForms, null, false), false);
+});
+
+test('scheduleScrollToEngagementEmbed scrolls smoothly to embed stage, supports cancellation, and handles null safely', () => {
+  // Safe no-op for null element
+  const cancelNull = scheduleScrollToEngagementEmbed(null);
+  assert.equal(typeof cancelNull, 'function');
+  cancelNull();
+
+  // Synchronous fallback when scheduleFrame/requestAnimationFrame is absent
+  const syncCalls = [];
+  let syncScrolled = false;
+  scheduleScrollToEngagementEmbed(
+    {
+      scrollIntoView: (opts) => syncCalls.push(opts),
+    },
+    {
+      scheduleFrame: null,
+      onScrolled: () => {
+        syncScrolled = true;
+      },
+    }
+  );
+  assert.deepEqual(syncCalls, [{ behavior: 'smooth', block: 'start' }]);
+  assert.equal(syncScrolled, true);
+
+  // Frame-scheduled execution + cancellation before frame runs
+  let queuedCb = null;
+  let cancelledId = null;
+  const frameCalls = [];
+  let frameScrolled = false;
+  const cancelScheduled = scheduleScrollToEngagementEmbed(
+    {
+      scrollIntoView: (opts) => frameCalls.push(opts),
+    },
+    {
+      scheduleFrame: (cb) => {
+        queuedCb = cb;
+        return 42;
+      },
+      cancelFrame: (id) => {
+        cancelledId = id;
+      },
+      onScrolled: () => {
+        frameScrolled = true;
+      },
+    }
+  );
+  assert.equal(frameCalls.length, 0);
+  queuedCb();
+  assert.deepEqual(frameCalls, [{ behavior: 'smooth', block: 'start' }]);
+  assert.equal(frameScrolled, true);
+
+  // Cancel prevents scrollIntoView if run before callback fires
+  const abortedCalls = [];
+  const cancelAborted = scheduleScrollToEngagementEmbed(
+    {
+      scrollIntoView: (opts) => abortedCalls.push(opts),
+    },
+    {
+      scheduleFrame: (cb) => {
+        queuedCb = cb;
+        return 99;
+      },
+      cancelFrame: (id) => {
+        cancelledId = id;
+      },
+    }
+  );
+  cancelAborted();
+  assert.equal(cancelledId, 99);
+  queuedCb();
+  assert.equal(abortedCalls.length, 0);
+});
+
+test('EngagementSection labels embed stage with #form-embed-<id> and shows RTL loading indicator while hydrating a deep-linked form', () => {
+  const selectedHtml = renderToStaticMarkup(
+    <EngagementSection forms={sampleForms} initialSelectedFormId={2} />
+  );
+  assert.match(
+    selectedHtml,
+    /id="form-embed-2"[^>]*data-form-id="2"[^>]*class="engagement-section__embed-stage"/
+  );
+
+  const hydratingHtml = renderToStaticMarkup(
+    <EngagementSection
+      forms={sampleForms}
+      initialSelectedFormId={99}
+      isHydrating={true}
+    />
+  );
+  assert.match(hydratingHtml, /class="engagement-section__embed-stage"/);
+  assert.match(hydratingHtml, /role="status"/);
+  assert.ok(hydratingHtml.includes('جاري تحميل النموذج المطلوب...'));
+});
+
+test('EngagementSection, App, and styles.css wire auto-scroll and sticky-nav scroll clearance for shared form deep links', () => {
+  const sectionSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/EngagementSection.jsx'),
+    'utf-8'
+  );
+  assert.match(sectionSrc, /resolveInitialFormSelection\(/);
+  assert.match(sectionSrc, /shouldClearSelectedForm\(/);
+  assert.match(sectionSrc, /scheduleScrollToEngagementEmbed\(/);
+  assert.match(sectionSrc, /shouldScrollToEmbedRef\.current\s*=\s*true/);
+  assert.match(sectionSrc, /\[selectedFormKey\]/);
+
+  const appSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/App.jsx'),
+    'utf-8'
+  );
+  assert.match(appSrc, /parseFormIdFromLocation/);
+  assert.match(appSrc, /isHydrating=\{formsHydrating\}/);
+  assert.match(appSrc, /shareBaseUrl=\{shareBaseUrl\}/);
+
+  const cssContent = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/styles.css'),
+    'utf-8'
+  );
+  assert.match(
+    cssContent,
+    /\.engagement-section__embed-stage\s*\{[^}]*scroll-margin-top:\s*[^;]+;/s,
+    '.engagement-section__embed-stage must define scroll-margin-top to clear sticky .site-nav'
+  );
+});
+
+// 9. Full-height embedded Google Form without inner scrollbar & post-submit top scroll
+test('normalizeEmbedHeight and normalizeEngagementForm support optional bounded embedHeight overrides', () => {
+  assert.equal(normalizeEmbedHeight(1600), 1600);
+  assert.equal(normalizeEmbedHeight('2100'), 2100);
+
+  for (const invalid of [null, undefined, '', 0, -100, 399, 5001, 'abc', NaN, true, 1600.5]) {
+    assert.equal(
+      normalizeEmbedHeight(invalid),
+      null,
+      `Expected invalid embedHeight to normalize to null: ${String(invalid)}`
+    );
+  }
+
+  const withOverride = normalizeEngagementForm({
+    ...sampleForms[0],
+    embed_height: 2400,
+  });
+  assert.equal(withOverride.embedHeight, 2400);
+
+  const withoutOverride = normalizeEngagementForm(sampleForms[0]);
+  assert.equal(withoutOverride.embedHeight, null);
+});
+
+test('GoogleFormEmbed applies optional embedHeight, avoids scrolling="no", and wires post-submit top scroll', () => {
+  assert.equal(resolveEmbedIframeHeight({ embedHeight: 2300 }), 2300);
+  assert.equal(resolveEmbedIframeHeight({ embed_height: 1800 }), 1800);
+  assert.equal(resolveEmbedIframeHeight({}), null);
+
+  assert.equal(shouldScrollOnEmbedReload(0), false);
+  assert.equal(shouldScrollOnEmbedReload(1), false);
+  assert.equal(shouldScrollOnEmbedReload(2), true);
+  assert.equal(shouldScrollOnEmbedReload(3), true);
+
+  const overrideHtml = renderToStaticMarkup(
+    <GoogleFormEmbed form={{ ...sampleForms[0], embedHeight: 2300 }} />
+  );
+  assert.match(overrideHtml, /--engagement-embed-height:\s*2300px/);
+  assert.match(overrideHtml, /min-height:\s*2300px/);
+  assert.doesNotMatch(
+    overrideHtml,
+    /scrolling="no"/i,
+    'GoogleFormEmbed must NOT disable fallback iframe scrolling with scrolling="no"'
+  );
+
+  const defaultHtml = renderToStaticMarkup(<GoogleFormEmbed form={sampleForms[0]} />);
+  assert.doesNotMatch(defaultHtml, /scrolling="no"/i);
+
+  const embedSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/GoogleFormEmbed.jsx'),
+    'utf-8'
+  );
+  assert.match(embedSrc, /shouldScrollOnEmbedReload\(/);
+  assert.match(embedSrc, /scrollIntoView\(/);
+});
+
+test('styles.css sizes engagement form iframe dynamically with safe mobile/desktop fallbacks and no clipping', () => {
+  const cssContent = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/styles.css'),
+    'utf-8'
+  );
+
+  const baseIframeMatch = cssContent.match(/\.engagement-embed__iframe\s*\{([^}]*)\}/s);
+  assert.ok(baseIframeMatch, '.engagement-embed__iframe base rule must exist');
+  const baseBody = baseIframeMatch[1];
+  const baseMinMatch = baseBody.match(/min-height:\s*(\d+)px/);
+  assert.ok(baseMinMatch, 'Base .engagement-embed__iframe must define numeric min-height');
+  assert.ok(
+    Number(baseMinMatch[1]) <= 600,
+    `Mobile base .engagement-embed__iframe min-height (${baseMinMatch[1]}px) must be <= 600px so shorter dynamic forms shrink cleanly`
+  );
+  const baseVarMatch = baseBody.match(
+    /height:\s*var\(--engagement-embed-height,\s*var\(--engagement-embed-height-mobile,\s*(\d+)px\)\)/
+  );
+  assert.ok(
+    baseVarMatch && Number(baseVarMatch[1]) >= 2000,
+    'Base .engagement-embed__iframe must fall back to --engagement-embed-height-mobile and >= 2000px default'
+  );
+  assert.doesNotMatch(baseBody, /overflow:\s*hidden/i);
+  assert.doesNotMatch(baseBody, /max-height:/i);
+
+  const desktopMediaMatch = cssContent.match(
+    /@media\s*\(min-width:\s*640px\)\s*\{([\s\S]*?\n\})\s*(?=\n@media|\s*$)/
+  );
+  assert.ok(desktopMediaMatch, '@media (min-width: 640px) block must exist');
+  const desktopIframeMatch = desktopMediaMatch[1].match(
+    /\.engagement-embed__iframe\s*\{([^}]*)\}/s
+  );
+  assert.ok(desktopIframeMatch, 'Desktop .engagement-embed__iframe rule must exist');
+  const desktopBody = desktopIframeMatch[1];
+  const desktopMinMatch = desktopBody.match(/min-height:\s*(\d+)px/);
+  assert.ok(desktopMinMatch, 'Desktop .engagement-embed__iframe must define numeric min-height');
+  assert.ok(
+    Number(desktopMinMatch[1]) <= 600,
+    `Desktop .engagement-embed__iframe min-height (${desktopMinMatch[1]}px) must be <= 600px`
+  );
+  const desktopVarMatch = desktopBody.match(
+    /height:\s*var\(--engagement-embed-height,\s*var\(--engagement-embed-height-desktop,\s*(\d+)px\)\)/
+  );
+  assert.ok(
+    desktopVarMatch && Number(desktopVarMatch[1]) >= 1800,
+    'Desktop .engagement-embed__iframe must fall back to --engagement-embed-height-desktop and >= 1800px default'
+  );
+
+  const embedCardMatch = cssContent.match(/\.engagement-embed\s*\{([^}]*)\}/s);
+  assert.ok(embedCardMatch, '.engagement-embed rule must exist');
+  assert.match(
+    embedCardMatch[1],
+    /scroll-margin-top:\s*[^;]+;/,
+    '.engagement-embed must define scroll-margin-top for sticky nav clearance on post-submit scroll'
+  );
+
+  const wrapperMatch = cssContent.match(/\.engagement-embed__frame-wrapper\s*\{([^}]*)\}/s);
+  assert.ok(wrapperMatch, '.engagement-embed__frame-wrapper rule must exist');
+  assert.doesNotMatch(wrapperMatch[1], /overflow:\s*hidden/i);
+  assert.doesNotMatch(wrapperMatch[1], /max-height:/i);
+});
+
+test('fetchFormEmbedHeight fetches and caches dynamic form heights without auth and handles errors safely', async () => {
+  clearFormEmbedHeightCache();
+  const calls = [];
+
+  const okFetch = async (url, options = {}) => {
+    calls.push({ url, options });
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          formId: 5,
+          desktopHeight: 1130,
+          mobileHeight: 1300,
+          estimated: true,
+        };
+      },
+    };
+  };
+
+  const first = await fetchFormEmbedHeight(5, okFetch);
+  assert.deepEqual(first, {
+    desktopHeight: 1130,
+    mobileHeight: 1300,
+    estimated: true,
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, '/api/forms/5/embed-height');
+  assert.equal(calls[0].options.headers?.Authorization, undefined);
+
+  // Second call served from in-memory cache
+  const second = await fetchFormEmbedHeight(5, okFetch);
+  assert.deepEqual(second, first);
+  assert.equal(calls.length, 1);
+
+  clearFormEmbedHeightCache();
+  assert.equal(
+    await fetchFormEmbedHeight(5, async () => ({ ok: false, status: 404 })),
+    null
+  );
+  assert.equal(
+    await fetchFormEmbedHeight(5, async () => {
+      throw new Error('network error');
+    }),
+    null
+  );
+  assert.equal(
+    await fetchFormEmbedHeight(5, async () => ({
+      ok: true,
+      status: 200,
+      async json() {
+        return { desktopHeight: 50, mobileHeight: 'bad' };
+      },
+    })),
+    null
+  );
+});
+
+test('buildEmbedIframeStyle and GoogleFormEmbed wire dynamic per-form desktop and mobile heights', () => {
+  assert.deepEqual(
+    buildEmbedIframeStyle({ explicitHeight: 2300 }),
+    { '--engagement-embed-height': '2300px', minHeight: '2300px' }
+  );
+  assert.deepEqual(
+    buildEmbedIframeStyle({
+      dynamicHeights: { desktopHeight: 1130, mobileHeight: 1300 },
+    }),
+    {
+      '--engagement-embed-height-desktop': '1130px',
+      '--engagement-embed-height-mobile': '1300px',
+    }
+  );
+  assert.equal(buildEmbedIframeStyle({}), undefined);
+
+  const embedSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/GoogleFormEmbed.jsx'),
+    'utf-8'
+  );
+  assert.match(embedSrc, /fetchFormEmbedHeight\(/);
+  assert.match(embedSrc, /AbortController/);
 });

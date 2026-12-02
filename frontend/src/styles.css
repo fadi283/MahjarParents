@@ -1932,6 +1932,7 @@ textarea:focus-visible {
 
 .engagement-section__embed-stage {
   width: 100%;
+  scroll-margin-top: 4.5rem;
 }
 
 .engagement-embed {
@@ -1944,6 +1945,7 @@ textarea:focus-visible {
   flex-direction: column;
   min-width: 0;
   overflow-wrap: break-word;
+  scroll-margin-top: 4.5rem;
 }
 
 .engagement-embed__header {
@@ -2014,10 +2016,12 @@ textarea:focus-visible {
 
 .engagement-embed__iframe {
   width: 100%;
-  min-height: 620px;
+  min-height: 500px;
+  height: var(--engagement-embed-height, var(--engagement-embed-height-mobile, 2200px));
   border: 0;
   display: block;
   background-color: #ffffff;
+  transition: height 0.2s ease;
 }
 
 .engagement-embed__footer {
@@ -2146,7 +2150,8 @@ textarea:focus-visible {
   }
 
   .engagement-embed__iframe {
-    min-height: 760px;
+    min-height: 500px;
+    height: var(--engagement-embed-height, var(--engagement-embed-height-desktop, 1900px));
   }
 
   .engagement-embed__footer {

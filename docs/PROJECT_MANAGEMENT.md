@@ -25,7 +25,7 @@ Labels are managed declaratively in `.github/labels.json` and synchronized autom
 | :--- | :--- | :--- |
 | **Type** | `type:epic`, `type:story`, `type:task`, `type:bug` | Work item classification |
 | **Priority** | `priority:p0`, `priority:p1`, `priority:p2`, `priority:p3` | Urgency (`P0` Critical → `P3` Low) |
-| **Status** | `status:triage`, `status:ready`, `status:in-progress`, `status:blocked` | Triage & readiness state |
+| **Status** | `status:triage`, `status:ready`, `status:in-progress`, `status:in-review`, `status:blocked` | Triage, execution, and post-merge review state |
 | **Area** | `area:frontend`, `area:backend`, `area:security`, `area:performance`, `area:ci-cd`, `area:docs` | Codebase & architecture area |
 | **Governance** | `ci-failure`, `no-issue`, `skip-tests` | Automated CI bug tracking / PR linking exemption / skip tests & deploy for backlog or docs-only changes |
 
@@ -46,6 +46,8 @@ Three workflows integrate issue tracking with `.github/workflows/ci-cd.yml`:
      - Reads the `Priority`/`Severity` and `Area`/`Affected Areas` selections from submitted Issue Forms and applies `priority:*` and `area:*` labels automatically.
    - **Project Board Auto-Add (`Add Item to GitHub Project`):**
      - When repository variable `GH_PROJECT_URL` and secret `PROJECT_AUTOMATION_TOKEN` are configured, every new Issue and PR is added automatically to your GitHub Projects v2 board.
+   - **Post-Merge Review Transition (`Move Linked Issues to In Review`):**
+     - When a PR is merged, any linked issues (`Refs #N`, `Closes #N`, etc. in PR body, title, or commits) are kept open (`state: "open"` if GitHub auto-closed them), updated to `status:in-review` (clearing `status:triage`, `status:ready`, and `status:in-progress`), and moved to the **`In Review`** column on the GitHub Projects v2 board when `GH_PROJECT_URL` and `PROJECT_AUTOMATION_TOKEN` are configured.
 3. **CI Failure Auto-Bug Tracker (`ci-failure-bug.yml`)**
    - Listens to `Mahjar Parents Free-Tier CI/CD` (`ci-cd.yml`) completions on `main` (`push` and weekly `schedule`).
    - On failure: opens a `[BUG] CI/CD failure on main` issue labeled `type:bug`, `ci-failure`, `priority:p1`, `area:ci-cd` (or comments on the existing open `ci-failure` issue to avoid duplicates).
@@ -68,7 +70,8 @@ After pushing these files to `main`:
      - **Roadmap** (timeline for Epics and target dates)
    - Enable built-in Project Workflows (**Project → `⋯` → Workflows**):
      - `Item added to project` → set `Status` to `Backlog`
-     - `Pull request merged` / `Item closed` → set `Status` to `Done`
+     - `Item closed` → set `Status` to `Done`
+     - Disable `Pull request merged` → `Done` (if enabled) so merged PRs move linked tasks to `In Review` via `project-governance.yml` and closing the verified issue moves it to `Done`
 3. **Enable Auto-Add to Project (Optional):**
    - Create a Fine-grained or Classic Personal Access Token (PAT) with `project` scope and save it in **Settings → Secrets and variables → Actions → Repository secrets** as `PROJECT_AUTOMATION_TOKEN`.
    - Add your project URL (e.g. `https://github.com/users/fadi283/projects/1`) in **Repository variables** as `GH_PROJECT_URL`.
