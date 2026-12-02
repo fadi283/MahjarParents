@@ -92,11 +92,11 @@ class _FakeGitHubClient:
 class TestBacklogSeedManifest:
     """Validate docs/backlog-seed.json structure, hierarchy, and labels."""
 
-    def test_seed_manifest_contains_21_valid_items_for_epics_1_through_4(self):
+    def test_seed_manifest_contains_23_valid_items_for_epics_1_through_4(self):
         assert MANIFEST_PATH.is_file(), "Missing docs/backlog-seed.json"
         items = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
         assert isinstance(items, list)
-        assert len(items) == 21
+        assert len(items) == 23
 
         allowed_labels = {
             entry["name"] for entry in json.loads(LABELS_PATH.read_text(encoding="utf-8"))
@@ -146,7 +146,9 @@ class TestBacklogSeedManifest:
 
         assert len(open_epics) == 1
         assert len(open_stories) == 3
-        assert len(open_tasks) == 6
+        assert len(open_tasks) == 8
+        assert by_key["task-4.3.3"]["parent"] == "story-4.3"
+        assert by_key["task-4.3.4"]["parent"] == "story-4.3"
 
 
 @pytest.mark.unit
