@@ -4,6 +4,13 @@ set -euo pipefail
 ROOT_DIR="$(git rev-parse --show-toplevel)"
 cd "$ROOT_DIR"
 
+case "${MAHJAR_SKIP_TESTS:-}" in
+  1|true|TRUE|yes|YES)
+    echo "[pre-commit] MAHJAR_SKIP_TESTS set — skipping fast unit/smoke tests."
+    exit 0
+    ;;
+esac
+
 STAGED="$(git diff --cached --name-only --diff-filter=ACMR || true)"
 if [ -z "$STAGED" ]; then
   exit 0

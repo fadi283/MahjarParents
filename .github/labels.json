@@ -98,5 +98,10 @@
     "name": "no-issue",
     "color": "cfd3d7",
     "description": "Explicit exemption from PR-to-issue linking for trivial chores"
+  },
+  {
+    "name": "skip-tests",
+    "color": "e4e669",
+    "description": "Skip CI/CD test suites and deploy hooks for backlog or non-code changes"
   }
 ]

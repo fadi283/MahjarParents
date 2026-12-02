@@ -4,6 +4,19 @@ set -euo pipefail
 ROOT_DIR="$(git rev-parse --show-toplevel)"
 cd "$ROOT_DIR"
 
+case "${MAHJAR_SKIP_TESTS:-}" in
+  1|true|TRUE|yes|YES)
+    echo "[pre-push] MAHJAR_SKIP_TESTS set — skipping pre-push suite."
+    exit 0
+    ;;
+esac
+
+HEAD_COMMIT_MSG="$(git log -1 --pretty=%B 2>/dev/null || true)"
+if printf '%s\n' "$HEAD_COMMIT_MSG" | grep -qiE '\[skip[- ]tests\]'; then
+  echo "[pre-push] [skip-tests] tag detected in commit message — skipping pre-push suite."
+  exit 0
+fi
+
 CHANGED=""
 if UPSTREAM="$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null)"; then
   CHANGED="$(git diff --name-only "${UPSTREAM}...HEAD" || true)"

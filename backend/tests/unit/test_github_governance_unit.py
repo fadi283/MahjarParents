@@ -1,6 +1,8 @@
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
 
 import pytest
 
@@ -30,6 +32,7 @@ REQUIRED_LABELS = {
     "area:docs",
     "ci-failure",
     "no-issue",
+    "skip-tests",
 }
 
 TEMPLATE_EXPECTED_PREFIXES = {
@@ -185,3 +188,78 @@ class TestGitHubGovernanceSetup:
         doc_text = doc_path.read_text(encoding="utf-8")
         for keyword in ("Epic", "Story", "Task", "Bug", "GitHub Projects", "CI/CD"):
             assert keyword in doc_text, f"docs/PROJECT_MANAGEMENT.md missing section for {keyword}"
+
+    def test_skip_tests_tag_and_docs_filtering_configured_in_hooks_and_ci(self, tmp_path):
+        ci_cd_text = (WORKFLOWS_DIR / "ci-cd.yml").read_text(encoding="utf-8")
+        assert "skip-tests" in ci_cd_text
+        assert r"\[skip[- ]tests\]" in ci_cd_text
+        assert re.search(r"^\s+deploy:\s*\$\{\{\s*steps\.filter\.outputs\.deploy\s*\}\}", ci_cd_text, re.MULTILINE)
+        assert "needs.changes.outputs.deploy == 'true'" in ci_cd_text
+        assert "github.event_name == 'push'" in ci_cd_text and "fetch-depth:" in ci_cd_text
+
+        # Ensure PR title / labels are passed via env: instead of raw shell interpolation inside run:
+        run_blocks = re.findall(r"run:\s*\|\n((?:\s{10,}.*\n?)*)", ci_cd_text)
+        for block in run_blocks:
+            assert "${{ github.event.pull_request.title }}" not in block
+
+        hooks_dir = PROJECT_ROOT / ".githooks"
+        pre_commit = hooks_dir / "pre-commit"
+        pre_push = hooks_dir / "pre-push"
+        assert pre_commit.is_file(), "Missing .githooks/pre-commit"
+        assert pre_push.is_file(), "Missing .githooks/pre-push"
+
+        for hook in (pre_commit, pre_push):
+            syntax = subprocess.run(
+                ["bash", "-n", str(hook)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            assert syntax.returncode == 0, f"Syntax check failed for {hook}: {syntax.stderr}"
+            hook_text = hook.read_text(encoding="utf-8")
+            assert "MAHJAR_SKIP_TESTS" in hook_text
+
+        pre_push_text = pre_push.read_text(encoding="utf-8")
+        assert r"\[skip[- ]tests\]" in pre_push_text
+
+        # Behavioral test in an isolated temporary git repository
+        repo_dir = tmp_path / "repo"
+        repo_dir.mkdir()
+        subprocess.run(["git", "init"], cwd=repo_dir, check=True, capture_output=True, text=True)
+        subprocess.run(["git", "config", "user.name", "Test User"], cwd=repo_dir, check=True)
+        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=repo_dir, check=True)
+
+        (repo_dir / "backend").mkdir()
+        dummy_py = repo_dir / "backend" / "dummy.py"
+        dummy_py.write_text("print('hi')\n", encoding="utf-8")
+        subprocess.run(["git", "add", "backend/dummy.py"], cwd=repo_dir, check=True)
+        subprocess.run(
+            ["git", "commit", "-m", "docs(backlog): test [skip-tests]"],
+            cwd=repo_dir,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+        push_res = subprocess.run(
+            ["bash", str(pre_push)],
+            cwd=repo_dir,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert push_res.returncode == 0, push_res.stderr
+        assert "[skip-tests]" in push_res.stdout
+
+        dummy_py.write_text("print('changed')\n", encoding="utf-8")
+        subprocess.run(["git", "add", "backend/dummy.py"], cwd=repo_dir, check=True)
+        commit_env = {**os.environ, "MAHJAR_SKIP_TESTS": "1"}
+        commit_res = subprocess.run(
+            ["bash", str(pre_commit)],
+            cwd=repo_dir,
+            env=commit_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert commit_res.returncode == 0, commit_res.stderr
