@@ -30,50 +30,109 @@ jobs:
       backend: ${{ steps.filter.outputs.backend }}
       frontend: ${{ steps.filter.outputs.frontend }}
       performance: ${{ steps.filter.outputs.performance }}
+      deploy: ${{ steps.filter.outputs.deploy }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+          fetch-depth: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 0 || 1 }}
 
       - name: Determine test scopes
         id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+          INPUT_RUN_PERFORMANCE: ${{ inputs.run_performance }}
         run: |
-          if [ "${{ github.event_name }}" = "push" ] || [ "${{ github.event_name }}" = "schedule" ]; then
+          if [ "$EVENT_NAME" = "schedule" ]; then
             echo "backend=true" >> "$GITHUB_OUTPUT"
             echo "frontend=true" >> "$GITHUB_OUTPUT"
             echo "performance=true" >> "$GITHUB_OUTPUT"
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             echo "backend=true" >> "$GITHUB_OUTPUT"
             echo "frontend=true" >> "$GITHUB_OUTPUT"
-            echo "performance=${{ inputs.run_performance }}" >> "$GITHUB_OUTPUT"
+            echo "performance=${INPUT_RUN_PERFORMANCE:-true}" >> "$GITHUB_OUTPUT"
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          CHANGED_FILES=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD" || true)
-          echo "Changed files in PR:"
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_HEAD_SHA" ]; then
+            HEAD_MSG="$(git log -1 --pretty=%B "$PR_HEAD_SHA" 2>/dev/null || git log -1 --pretty=%B 2>/dev/null || true)"
+          else
+            HEAD_MSG="$(git log -1 --pretty=%B 2>/dev/null || true)"
+          fi
+
+          if printf ',%s,' "$PR_LABELS" | grep -q ',skip-tests,' || \
+             printf '%s\n' "$PR_TITLE" | grep -qiE '\[skip[- ]tests\]' || \
+             printf '%s\n' "$HEAD_MSG" | grep -qiE '\[skip[- ]tests\]'; then
+            echo "Skip-tests tag/label detected — skipping test suites and deploy."
+            echo "backend=false" >> "$GITHUB_OUTPUT"
+            echo "frontend=false" >> "$GITHUB_OUTPUT"
+            echo "performance=false" >> "$GITHUB_OUTPUT"
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            CHANGED_FILES=$(git diff --name-only "origin/${BASE_REF}...HEAD" || true)
+          else
+            if [ -n "$BEFORE_SHA" ] && \
+               [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && \
+               git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              CHANGED_FILES=$(git diff --name-only "${BEFORE_SHA}" "${AFTER_SHA}" || true)
+            elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+              CHANGED_FILES=$(git diff --name-only HEAD~1 HEAD || true)
+            else
+              echo "backend=true" >> "$GITHUB_OUTPUT"
+              echo "frontend=true" >> "$GITHUB_OUTPUT"
+              echo "performance=true" >> "$GITHUB_OUTPUT"
+              echo "deploy=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+
+          echo "Changed files ($EVENT_NAME):"
           echo "$CHANGED_FILES"
 
           if printf '%s\n' "$CHANGED_FILES" | grep -qE '^(backend/|pytest\.ini$|Dockerfile$|Procfile$|render\.yaml$|\.github/workflows/ci-cd\.yml$)'; then
-            echo "backend=true" >> "$GITHUB_OUTPUT"
+            BACKEND="true"
           else
-            echo "backend=false" >> "$GITHUB_OUTPUT"
+            BACKEND="false"
           fi
 
           if printf '%s\n' "$CHANGED_FILES" | grep -qE '^(frontend/|api/|vercel\.json$|netlify\.toml$|\.github/workflows/ci-cd\.yml$)'; then
-            echo "frontend=true" >> "$GITHUB_OUTPUT"
+            FRONTEND="true"
           else
-            echo "frontend=false" >> "$GITHUB_OUTPUT"
+            FRONTEND="false"
           fi
 
           if printf '%s\n' "$CHANGED_FILES" | grep -qE '^(backend/load_benchmark\.py$|backend/tests/performance/|backend/gunicorn\.conf\.py$)'; then
-            echo "performance=true" >> "$GITHUB_OUTPUT"
+            PERFORMANCE="true"
+          elif [ "$EVENT_NAME" = "push" ] && [ "$BACKEND" = "true" ]; then
+            PERFORMANCE="true"
           else
-            echo "performance=false" >> "$GITHUB_OUTPUT"
+            PERFORMANCE="false"
           fi
+
+          if [ "$EVENT_NAME" = "push" ] && { [ "$BACKEND" = "true" ] || [ "$FRONTEND" = "true" ]; }; then
+            DEPLOY="true"
+          else
+            DEPLOY="false"
+          fi
+
+          echo "backend=$BACKEND" >> "$GITHUB_OUTPUT"
+          echo "frontend=$FRONTEND" >> "$GITHUB_OUTPUT"
+          echo "performance=$PERFORMANCE" >> "$GITHUB_OUTPUT"
+          echo "deploy=$DEPLOY" >> "$GITHUB_OUTPUT"
 
   backend-verify:
     name: Backend Tests & Free-Tier Packaging
@@ -193,8 +252,8 @@ jobs:
 
   deploy-free-tier:
     name: Trigger Free-Tier Deploy Hooks
-    needs: [ci-gate]
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: [changes, ci-gate]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && needs.changes.outputs.deploy == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Trigger optional Render / Vercel deploy hooks

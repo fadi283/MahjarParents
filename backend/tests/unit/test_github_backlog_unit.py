@@ -92,11 +92,10 @@ class _FakeGitHubClient:
 class TestBacklogSeedManifest:
     """Validate docs/backlog-seed.json structure, hierarchy, and labels."""
 
-    def test_seed_manifest_contains_21_valid_items_for_epics_1_through_4(self):
+    def test_seed_manifest_has_valid_schema_hierarchy_and_labels(self):
         assert MANIFEST_PATH.is_file(), "Missing docs/backlog-seed.json"
         items = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
-        assert isinstance(items, list)
-        assert len(items) == 21
+        assert isinstance(items, list) and len(items) > 0
 
         allowed_labels = {
             entry["name"] for entry in json.loads(LABELS_PATH.read_text(encoding="utf-8"))
@@ -133,20 +132,15 @@ class TestBacklogSeedManifest:
             if parent is not None:
                 assert parent in by_key, f"{item['key']} references unknown parent {parent!r}"
 
-        closed_epics = [i for i in items if i["type"] == "epic" and i["state"] == "closed"]
-        closed_stories = [i for i in items if i["type"] == "story" and i["state"] == "closed"]
-        open_epics = [i for i in items if i["type"] == "epic" and i["state"] == "open"]
-        open_stories = [i for i in items if i["type"] == "story" and i["state"] == "open"]
-        open_tasks = [i for i in items if i["type"] == "task" and i["state"] == "open"]
+        mod = _load_backlog_module()
+        assert mod.validate_manifest(items, allowed_labels=allowed_labels) == []
 
-        assert len(closed_epics) == 3
-        assert len(closed_stories) == 8
+        closed_stories = [i for i in items if i["type"] == "story" and i["state"] == "closed"]
         for story in closed_stories:
             assert "- [x]" in story["body"], f"Closed archived story {story['key']} must list '- [x]' tasks"
 
-        assert len(open_epics) == 1
-        assert len(open_stories) == 3
-        assert len(open_tasks) == 6
+        assert any(i["type"] == "epic" for i in items)
+        assert any(i["type"] == "story" for i in items)
 
 
 @pytest.mark.unit

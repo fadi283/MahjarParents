@@ -27,7 +27,7 @@ Labels are managed declaratively in `.github/labels.json` and synchronized autom
 | **Priority** | `priority:p0`, `priority:p1`, `priority:p2`, `priority:p3` | Urgency (`P0` Critical → `P3` Low) |
 | **Status** | `status:triage`, `status:ready`, `status:in-progress`, `status:blocked` | Triage & readiness state |
 | **Area** | `area:frontend`, `area:backend`, `area:security`, `area:performance`, `area:ci-cd`, `area:docs` | Codebase & architecture area |
-| **Governance** | `ci-failure`, `no-issue` | Automated CI bug tracking / PR linking exemption |
+| **Governance** | `ci-failure`, `no-issue`, `skip-tests` | Automated CI bug tracking / PR linking exemption / skip tests & deploy for backlog or docs-only changes |
 
 ---
 
@@ -99,3 +99,7 @@ You can import historical Epics/Stories (`Epics 1–3`, closed) and active plann
      ```
    - Publish either directly from your terminal (with `GITHUB_TOKEN` exported) or via `sync-backlog.yml` after merging to `main`.
    - Every synced issue embeds a hidden `<!-- mahjar-backlog-key: ... -->` marker so re-running `sync` never creates duplicates.
+3. **Skip Tests & Deploys for Backlog-Only Updates (`[skip-tests]` / `skip-tests`):**
+   - Adding or editing backlog items (`docs/backlog-*.json`, GitHub Epics/Stories/Tasks/Bugs) does not require writing or running code tests.
+   - Commit backlog-only changes with `[skip-tests]` (for example, `docs(backlog): add story 4.4 [skip-tests]`) and apply the `skip-tests` PR label (along with `no-issue` when no tracking issue exists yet).
+   - Both local hooks (`.githooks/pre-commit`, `.githooks/pre-push`) and `.github/workflows/ci-cd.yml` automatically skip backend/frontend/performance test suites and deploy hooks for docs/backlog changes or `[skip-tests]`/`skip-tests`, while `CI Quality Gate` still passes immediately for branch protection.
