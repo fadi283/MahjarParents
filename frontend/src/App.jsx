@@ -8,7 +8,16 @@ import { defaultAnnouncementsPosts } from './data/announcementsPosts.js';
 import { defaultCommitteeMembers } from './data/committeeMembers.js';
 import { defaultEngagementForms } from './data/engagementForms.js';
 import { API_BASE_URL } from './utils/apiConfig.js';
+import { adminApi } from './utils/adminApi.js';
 import { applyDocumentMetaForPost } from './utils/documentMeta.js';
+import {
+  fetchPostLikesSummary,
+  getOrCreateVisitorId,
+  readLikedPostIds,
+  recordPostView,
+  togglePostLike,
+  writeLikedPostIds,
+} from './utils/postEngagement.js';
 import {
   DEFAULT_HYDRATE_RETRY_DELAYS_MS,
   hydratePublicData,
@@ -128,9 +137,17 @@ export default function App({
     requiresRemoteBootstrap && !initialSnapshot ? 'loading' : 'ready'
   );
   const [retryAttempt, setRetryAttempt] = useState(0);
+  const [likedPostIds, setLikedPostIds] = useState(() =>
+    isBrowser ? readLikedPostIds() : []
+  );
+  const [likeCountsByPostId, setLikeCountsByPostId] = useState({});
+  const [pendingLikePostIds, setPendingLikePostIds] = useState([]);
+  const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(false);
+  const [adminViewCountsByPostId, setAdminViewCountsByPostId] = useState({});
   const liveHydratedRef = useRef(false);
   const isFirstPropSyncRef = useRef(true);
   const hasSnapshotRef = useRef(Boolean(initialSnapshot));
+  const pendingLikesRef = useRef(new Set());
 
   useEffect(() => {
     enforceDocumentRtl();
@@ -379,6 +396,168 @@ export default function App({
     applyDocumentMetaForPost(activePost, { baseUrl: shareBaseUrl });
   }, [activePost, shareBaseUrl]);
 
+  useEffect(() => {
+    if (!isBrowser || typeof fetch !== 'function') return undefined;
+    if (view !== 'public' || page !== 'announcements') return undefined;
+
+    let cancelled = false;
+    const visitorId = getOrCreateVisitorId();
+
+    async function hydrateLikes() {
+      const summary = await fetchPostLikesSummary({
+        visitorId,
+        apiBaseUrl: API_BASE_URL,
+        fetchImpl: fetch,
+      });
+      if (cancelled || !summary) return;
+      setLikeCountsByPostId((prev) => ({ ...prev, ...summary.likes }));
+      setLikedPostIds(summary.likedPostIds);
+      writeLikedPostIds(summary.likedPostIds);
+    }
+
+    hydrateLikes();
+    return () => {
+      cancelled = true;
+    };
+  }, [isBrowser, view, page, retryAttempt]);
+
+  useEffect(() => {
+    if (!isBrowser || typeof fetch !== 'function') return undefined;
+    if (view !== 'public' || page !== 'announcements') return undefined;
+    const storedToken = adminApi.getStoredToken?.();
+    if (!storedToken && !isAdminAuthenticated) return undefined;
+
+    let cancelled = false;
+    async function refreshAdminPostViews() {
+      try {
+        const adminPosts = await adminApi.listPosts();
+        if (cancelled || !Array.isArray(adminPosts)) return;
+        const nextViews = {};
+        const nextLikes = {};
+        for (const p of adminPosts) {
+          if (p && p.id !== undefined && p.id !== null) {
+            const key = String(p.id);
+            nextViews[key] = Math.max(0, Number(p.viewCount ?? p.view_count ?? 0) || 0);
+            nextLikes[key] = Math.max(0, Number(p.likeCount ?? p.like_count ?? 0) || 0);
+          }
+        }
+        setIsAdminAuthenticated(true);
+        setAdminViewCountsByPostId(nextViews);
+        setLikeCountsByPostId((prev) => ({ ...prev, ...nextLikes }));
+      } catch (err) {
+        if (!cancelled && err?.isAuthError) {
+          setIsAdminAuthenticated(false);
+          setAdminViewCountsByPostId({});
+        }
+      }
+    }
+
+    refreshAdminPostViews();
+    return () => {
+      cancelled = true;
+    };
+  }, [isBrowser, view, page, isAdminAuthenticated]);
+
+  const handleTogglePostLike = useCallback(
+    async (postId) => {
+      const key = postId !== null && postId !== undefined ? String(postId).trim() : '';
+      if (!key || pendingLikesRef.current.has(key)) return;
+
+      const targetPost = livePosts.find((p) => String(p?.id) === key);
+      const currentCount = Object.prototype.hasOwnProperty.call(likeCountsByPostId, key)
+        ? Number(likeCountsByPostId[key]) || 0
+        : Number(targetPost?.likeCount ?? targetPost?.like_count ?? 0) || 0;
+      const wasLiked = likedPostIds.includes(key);
+      const nextLiked = !wasLiked;
+      const optimisticCount = nextLiked
+        ? currentCount + 1
+        : Math.max(0, currentCount - 1);
+      const nextLikedIds = nextLiked
+        ? Array.from(new Set([...likedPostIds, key]))
+        : likedPostIds.filter((id) => id !== key);
+
+      pendingLikesRef.current.add(key);
+      setPendingLikePostIds(Array.from(pendingLikesRef.current));
+      setLikedPostIds(nextLikedIds);
+      writeLikedPostIds(nextLikedIds);
+      setLikeCountsByPostId((prev) => ({ ...prev, [key]: optimisticCount }));
+
+      try {
+        const visitorId = getOrCreateVisitorId();
+        const serverResult = await togglePostLike({
+          postId: key,
+          visitorId,
+          action: nextLiked ? 'like' : 'unlike',
+          apiBaseUrl: API_BASE_URL,
+        });
+        const confirmedLiked = Boolean(serverResult.liked);
+        const confirmedCount = Math.max(0, Number(serverResult.likeCount) || 0);
+
+        setLikeCountsByPostId((prev) => ({ ...prev, [key]: confirmedCount }));
+        setLikedPostIds((prev) => {
+          const reconciled = confirmedLiked
+            ? Array.from(new Set([...prev, key]))
+            : prev.filter((id) => id !== key);
+          writeLikedPostIds(reconciled);
+          return reconciled;
+        });
+        setLivePosts((prev) => {
+          const updatedPosts = prev.map((item) =>
+            String(item?.id) === key
+              ? { ...item, likeCount: confirmedCount, like_count: confirmedCount }
+              : item
+          );
+          if (hasSnapshotRef.current) {
+            writeCachedPublicSnapshot(
+              {
+                committee: liveMembers,
+                posts: updatedPosts,
+                forms: liveForms,
+              },
+              { apiBaseUrl: API_BASE_URL }
+            );
+          }
+          return updatedPosts;
+        });
+      } catch {
+        // Revert optimistic state on network/server failure
+        setLikedPostIds(likedPostIds);
+        writeLikedPostIds(likedPostIds);
+        setLikeCountsByPostId((prev) => ({ ...prev, [key]: currentCount }));
+      } finally {
+        pendingLikesRef.current.delete(key);
+        setPendingLikePostIds(Array.from(pendingLikesRef.current));
+      }
+    },
+    [likedPostIds, likeCountsByPostId, livePosts, liveMembers, liveForms]
+  );
+
+  const handlePostViewed = useCallback(
+    async (postId) => {
+      const key = postId !== null && postId !== undefined ? String(postId).trim() : '';
+      if (!key) return;
+      const recorded = await recordPostView({
+        postId: key,
+        apiBaseUrl: API_BASE_URL,
+      });
+      if (recorded && isAdminAuthenticated) {
+        setAdminViewCountsByPostId((prev) => ({
+          ...prev,
+          [key]: (Number(prev[key]) || 0) + 1,
+        }));
+      }
+    },
+    [isAdminAuthenticated]
+  );
+
+  const handleAdminAuthChange = useCallback((authenticated) => {
+    const nextAuth = Boolean(authenticated);
+    setIsAdminAuthenticated(nextAuth);
+    if (!nextAuth) {
+      setAdminViewCountsByPostId({});
+    }
+  }, []);
+
   const handleAdminDataChanged = useCallback(
     (nextData) => {
       const nextCommittee = Array.isArray(nextData?.committee)
@@ -395,6 +574,25 @@ export default function App({
         setLiveMembers(nextData.committee);
       }
       if (Array.isArray(nextData?.posts)) {
+        const nextViews = {};
+        const nextLikes = {};
+        for (const p of nextData.posts) {
+          if (p && p.id !== undefined && p.id !== null) {
+            const key = String(p.id);
+            if (p.viewCount !== undefined || p.view_count !== undefined) {
+              nextViews[key] = Math.max(0, Number(p.viewCount ?? p.view_count ?? 0) || 0);
+            }
+            if (p.likeCount !== undefined || p.like_count !== undefined) {
+              nextLikes[key] = Math.max(0, Number(p.likeCount ?? p.like_count ?? 0) || 0);
+            }
+          }
+        }
+        if (Object.keys(nextViews).length > 0) {
+          setAdminViewCountsByPostId(nextViews);
+        }
+        if (Object.keys(nextLikes).length > 0) {
+          setLikeCountsByPostId((prev) => ({ ...prev, ...nextLikes }));
+        }
         setLivePosts(nextData.posts);
       }
       if (Array.isArray(nextData?.forms)) {
@@ -460,6 +658,7 @@ export default function App({
           <AdminDashboard
             onExitAdmin={() => navigateTo('public')}
             onDataChanged={handleAdminDataChanged}
+            onAuthChange={handleAdminAuthChange}
             {...adminProps}
           />
         ) : publicHydrationStatus === 'loading' ? (
@@ -487,6 +686,13 @@ export default function App({
                 activePostId={activePostId}
                 onClosePost={handleClosePost}
                 isLoadingPost={postsHydrating}
+                likedPostIds={likedPostIds}
+                likeCountsByPostId={likeCountsByPostId}
+                pendingLikePostIds={pendingLikePostIds}
+                onToggleLike={handleTogglePostLike}
+                showViewCount={isAdminAuthenticated}
+                adminViewCountsByPostId={adminViewCountsByPostId}
+                onPostViewed={handlePostViewed}
               />
             )}
             {page === 'engagement' && (

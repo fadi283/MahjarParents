@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ALLOWED_EXTERNAL_MEDIA_TYPES,
   MEDIA_TYPE_LABELS,
@@ -7,6 +7,7 @@ import {
 } from '../utils/mediaEmbeds.js';
 import LazyMediaImage from './LazyMediaImage.jsx';
 import PostMediaGallery from './PostMediaGallery.jsx';
+import { AdminViewCountBadge, PostLikeButton } from './PostLikeButton.jsx';
 import ShareActions from './ShareActions.jsx';
 
 export const SUMMARY_PREVIEW_MAX_LENGTH = 280;
@@ -113,10 +114,65 @@ export default function AnnouncementCard({
   post,
   shareBaseUrl,
   initialExpanded = false,
+  isLiked = false,
+  likeCount,
+  isLikeBusy = false,
+  onToggleLike,
+  showViewCount = false,
+  viewCount,
+  onPostViewed,
 }) {
   const [isExpanded, setIsExpanded] = useState(Boolean(initialExpanded));
+  const cardRef = useRef(null);
+  const postId = post?.id;
+
+  useEffect(() => {
+    if (
+      typeof onPostViewed !== 'function' ||
+      postId === null ||
+      postId === undefined ||
+      String(postId).trim() === ''
+    ) {
+      return undefined;
+    }
+
+    if (typeof window === 'undefined') return undefined;
+
+    if (typeof window.IntersectionObserver !== 'function' || !cardRef.current) {
+      onPostViewed(postId);
+      return undefined;
+    }
+
+    let triggered = false;
+    const observer = new window.IntersectionObserver(
+      (entries) => {
+        if (triggered) return;
+        const visible = entries.some(
+          (entry) => entry.isIntersecting && entry.intersectionRatio > 0
+        );
+        if (visible) {
+          triggered = true;
+          onPostViewed(postId);
+          observer.disconnect();
+        }
+      },
+      { threshold: 0.05 }
+    );
+    observer.observe(cardRef.current);
+    return () => observer.disconnect();
+  }, [postId, onPostViewed]);
 
   if (!post) return null;
+
+  const resolvedLikeCount =
+    typeof likeCount === 'number'
+      ? likeCount
+      : Number(post.likeCount ?? post.like_count ?? 0) || 0;
+  const resolvedViewCount = showViewCount
+    ? typeof viewCount === 'number'
+      ? viewCount
+      : Number(post.viewCount ?? post.view_count ?? 0) || 0
+    : null;
 
   const title = (post.title ?? '').trim();
   const { fullText, previewText, isTruncated, separateDetails } =
@@ -147,6 +203,7 @@ export default function AnnouncementCard({
 
   return (
     <article
+      ref={cardRef}
       id={postDomId}
       dir="rtl"
       className={`announcement-card announcement-card--${category}`}
@@ -228,6 +285,20 @@ export default function AnnouncementCard({
           )}
 
           <div className="announcement-card__actions">
+            <PostLikeButton
+              postTitle={title}
+              isLiked={Boolean(isLiked)}
+              likeCount={resolvedLikeCount}
+              isBusy={Boolean(isLikeBusy)}
+              onToggle={() => {
+                if (typeof onToggleLike === 'function') {
+                  onToggleLike(post.id);
+                }
+              }}
+            />
+            {showViewCount && resolvedViewCount !== null && (
+              <AdminViewCountBadge viewCount={resolvedViewCount} />
+            )}
             <ShareActions
               item={post}
               entityType="post"

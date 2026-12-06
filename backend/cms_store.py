@@ -89,12 +89,24 @@ class CMSStore:
                 for m in committee:
                     m["isDirectContact"] = m.get("fullName") == "طه علي اغباريه"
             posts = loaded.get("posts", [])
+            for p in posts:
+                p["likeCount"] = max(0, int(p.get("likeCount", p.get("like_count", 0)) or 0))
+                p["viewCount"] = max(0, int(p.get("viewCount", p.get("view_count", 0)) or 0))
+            raw_post_likes = loaded.get("post_likes", {})
+            post_likes: dict[str, list[str]] = {}
+            if isinstance(raw_post_likes, dict):
+                for pid_key, visitors in raw_post_likes.items():
+                    if isinstance(visitors, list):
+                        deduped = list(dict.fromkeys(str(v) for v in visitors if isinstance(v, str) and v))
+                        if deduped:
+                            post_likes[str(pid_key)] = deduped
             media_links = loaded.get("media_links", [])
             forms = loaded.get("forms", [])
             next_ids = loaded.get("next_ids", {})
             return {
                 "committee": committee,
                 "posts": posts,
+                "post_likes": post_likes,
                 "media_links": media_links,
                 "forms": forms,
                 "next_ids": {
@@ -125,6 +137,8 @@ class CMSStore:
         for raw_post in copy.deepcopy(default_posts):
             embedded = raw_post.pop("mediaLinks", None) or []
             post_id = raw_post["id"]
+            raw_post["likeCount"] = max(0, int(raw_post.get("likeCount", raw_post.get("like_count", 0)) or 0))
+            raw_post["viewCount"] = max(0, int(raw_post.get("viewCount", raw_post.get("view_count", 0)) or 0))
             seeded_posts.append(raw_post)
             for link in embedded:
                 if isinstance(link, dict):
@@ -138,6 +152,7 @@ class CMSStore:
         return {
             "committee": seeded_committee,
             "posts": seeded_posts,
+            "post_likes": {},
             "media_links": seeded_media_links,
             "forms": seeded_forms,
             "next_ids": {
@@ -174,6 +189,8 @@ class CMSStore:
     def _hydrate_post(self, post: dict[str, Any]) -> dict[str, Any]:
         hydrated = copy.deepcopy(post)
         post_id = hydrated["id"]
+        hydrated["likeCount"] = max(0, int(hydrated.get("likeCount", hydrated.get("like_count", 0)) or 0))
+        hydrated["viewCount"] = max(0, int(hydrated.get("viewCount", hydrated.get("view_count", 0)) or 0))
         hydrated["mediaLinks"] = [
             copy.deepcopy(link)
             for link in self._data["media_links"]
@@ -291,6 +308,8 @@ class CMSStore:
                 entry["displayOrder"] = 1
             post_id = self._allocate_id("posts")
             entry["id"] = post_id
+            entry["likeCount"] = max(0, int(entry.get("likeCount", 0) or 0))
+            entry["viewCount"] = max(0, int(entry.get("viewCount", 0) or 0))
             self._data["posts"].append(entry)
             if media_links:
                 self._replace_post_media_links(post_id, media_links)
@@ -328,8 +347,73 @@ class CMSStore:
                 for link in self._data["media_links"]
                 if link.get("postId") != post_id
             ]
+            self._data.setdefault("post_likes", {}).pop(str(post_id), None)
             self._persist()
             return True
+
+    def set_post_like(
+        self, post_id: int, visitor_id: str, action: str = "toggle"
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            target = next((p for p in self._data["posts"] if p["id"] == post_id), None)
+            if target is None:
+                return None
+            post_likes = self._data.setdefault("post_likes", {})
+            key = str(post_id)
+            visitors = list(post_likes.get(key, []))
+            already_liked = visitor_id in visitors
+            current_count = max(0, int(target.get("likeCount", 0) or 0))
+
+            should_like = (not already_liked) if action == "toggle" else (action == "like")
+            changed = False
+            if should_like and not already_liked:
+                visitors.append(visitor_id)
+                post_likes[key] = visitors
+                current_count += 1
+                changed = True
+            elif not should_like and already_liked:
+                visitors = [v for v in visitors if v != visitor_id]
+                if visitors:
+                    post_likes[key] = visitors
+                else:
+                    post_likes.pop(key, None)
+                current_count = max(0, current_count - 1)
+                changed = True
+
+            target["likeCount"] = current_count
+            if changed:
+                self._persist()
+            return {
+                "postId": post_id,
+                "liked": should_like,
+                "likeCount": current_count,
+            }
+
+    def get_post_likes_summary(self, visitor_id: str | None = None) -> dict[str, Any]:
+        with self._lock:
+            likes = {
+                str(p["id"]): max(0, int(p.get("likeCount", 0) or 0))
+                for p in self._data["posts"]
+            }
+            liked_post_ids: list[int] = []
+            if visitor_id:
+                post_likes = self._data.get("post_likes", {})
+                existing_ids = {int(p["id"]) for p in self._data["posts"]}
+                for pid_str, visitors in post_likes.items():
+                    if visitor_id in visitors and pid_str.isdigit() and int(pid_str) in existing_ids:
+                        liked_post_ids.append(int(pid_str))
+                liked_post_ids.sort()
+            return {"likes": likes, "likedPostIds": liked_post_ids}
+
+    def increment_post_view(self, post_id: int) -> int | None:
+        with self._lock:
+            target = next((p for p in self._data["posts"] if p["id"] == post_id), None)
+            if target is None:
+                return None
+            next_count = max(0, int(target.get("viewCount", 0) or 0)) + 1
+            target["viewCount"] = next_count
+            self._persist()
+            return next_count
 
     def reorder_posts(self, ordered_ids: list[int]) -> list[dict[str, Any]] | None:
         with self._lock:
@@ -569,8 +653,17 @@ class SQLiteCMSStore:
                         published_at TEXT NOT NULL DEFAULT '',
                         event_date TEXT NOT NULL DEFAULT '',
                         image_url TEXT NOT NULL DEFAULT '',
-                        display_order INTEGER NULL
+                        display_order INTEGER NULL,
+                        like_count INTEGER NOT NULL DEFAULT 0,
+                        view_count INTEGER NOT NULL DEFAULT 0
                     );
+                    CREATE TABLE IF NOT EXISTS post_likes (
+                        post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+                        visitor_id TEXT NOT NULL,
+                        PRIMARY KEY (post_id, visitor_id)
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_post_likes_visitor_id
+                        ON post_likes(visitor_id);
                     CREATE TABLE IF NOT EXISTS media_links (
                         id INTEGER PRIMARY KEY,
                         post_id INTEGER NULL REFERENCES posts(id) ON DELETE CASCADE,
@@ -642,6 +735,14 @@ class SQLiteCMSStore:
                     self._conn.execute(
                         "ALTER TABLE posts ADD COLUMN display_order INTEGER NULL"
                     )
+                if "like_count" not in post_cols:
+                    self._conn.execute(
+                        "ALTER TABLE posts ADD COLUMN like_count INTEGER NOT NULL DEFAULT 0"
+                    )
+                if "view_count" not in post_cols:
+                    self._conn.execute(
+                        "ALTER TABLE posts ADD COLUMN view_count INTEGER NOT NULL DEFAULT 0"
+                    )
                 row = self._conn.execute(
                     "SELECT value FROM metadata WHERE key = 'seeded'"
                 ).fetchone()
@@ -657,6 +758,7 @@ class SQLiteCMSStore:
                 self._write_snapshot_unlocked(temp_seed)
 
     def _write_snapshot_unlocked(self, snapshot: dict[str, Any]) -> None:
+        self._conn.execute("DELETE FROM post_likes")
         self._conn.execute("DELETE FROM media_links")
         self._conn.execute("DELETE FROM posts")
         self._conn.execute("DELETE FROM committee")
@@ -690,8 +792,9 @@ class SQLiteCMSStore:
             self._conn.execute(
                 """
                 INSERT INTO posts (
-                    id, title, summary, category, published_at, event_date, image_url, display_order
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    id, title, summary, category, published_at, event_date, image_url,
+                    display_order, like_count, view_count
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     int(post["id"]),
@@ -702,8 +805,26 @@ class SQLiteCMSStore:
                     post.get("eventDate", ""),
                     post.get("imageUrl", ""),
                     post.get("displayOrder"),
+                    max(0, int(post.get("likeCount", post.get("like_count", 0)) or 0)),
+                    max(0, int(post.get("viewCount", post.get("view_count", 0)) or 0)),
                 ),
             )
+
+        raw_post_likes = snapshot.get("post_likes", {})
+        if isinstance(raw_post_likes, dict):
+            valid_post_ids = {int(p["id"]) for p in posts}
+            for pid_key, visitors in raw_post_likes.items():
+                if not str(pid_key).isdigit() or not isinstance(visitors, list):
+                    continue
+                pid_int = int(pid_key)
+                if pid_int not in valid_post_ids:
+                    continue
+                for vid in visitors:
+                    if isinstance(vid, str) and vid:
+                        self._conn.execute(
+                            "INSERT OR IGNORE INTO post_likes (post_id, visitor_id) VALUES (?, ?)",
+                            (pid_int, vid),
+                        )
 
         media_links = snapshot.get("media_links", [])
         for link in media_links:
@@ -838,6 +959,8 @@ class SQLiteCMSStore:
             "eventDate": row["event_date"],
             "imageUrl": row["image_url"],
             "displayOrder": row["display_order"],
+            "likeCount": max(0, int(row["like_count"] or 0)),
+            "viewCount": max(0, int(row["view_count"] or 0)),
             "mediaLinks": media_links,
         }
 
@@ -1054,8 +1177,9 @@ class SQLiteCMSStore:
                 self._conn.execute(
                     """
                     INSERT INTO posts (
-                        id, title, summary, category, published_at, event_date, image_url, display_order
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        id, title, summary, category, published_at, event_date, image_url,
+                        display_order, like_count, view_count
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         post_id,
@@ -1066,6 +1190,8 @@ class SQLiteCMSStore:
                         record.get("eventDate", ""),
                         record.get("imageUrl", ""),
                         display_order,
+                        max(0, int(record.get("likeCount", 0) or 0)),
+                        max(0, int(record.get("viewCount", 0) or 0)),
                     ),
                 )
                 if media_links:
@@ -1111,8 +1237,86 @@ class SQLiteCMSStore:
     def delete_post(self, post_id: int) -> bool:
         with self._lock:
             with self._conn:
+                self._conn.execute("DELETE FROM post_likes WHERE post_id = ?", (post_id,))
                 cur = self._conn.execute("DELETE FROM posts WHERE id = ?", (post_id,))
                 return cur.rowcount > 0
+
+    def set_post_like(
+        self, post_id: int, visitor_id: str, action: str = "toggle"
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            with self._conn:
+                post_row = self._conn.execute(
+                    "SELECT like_count FROM posts WHERE id = ?", (post_id,)
+                ).fetchone()
+                if post_row is None:
+                    return None
+                current_count = max(0, int(post_row["like_count"] or 0))
+                existing_like = self._conn.execute(
+                    "SELECT 1 FROM post_likes WHERE post_id = ? AND visitor_id = ?",
+                    (post_id, visitor_id),
+                ).fetchone()
+                already_liked = existing_like is not None
+                should_like = (not already_liked) if action == "toggle" else (action == "like")
+
+                if should_like and not already_liked:
+                    self._conn.execute(
+                        "INSERT INTO post_likes (post_id, visitor_id) VALUES (?, ?)",
+                        (post_id, visitor_id),
+                    )
+                    current_count += 1
+                    self._conn.execute(
+                        "UPDATE posts SET like_count = ? WHERE id = ?",
+                        (current_count, post_id),
+                    )
+                elif not should_like and already_liked:
+                    self._conn.execute(
+                        "DELETE FROM post_likes WHERE post_id = ? AND visitor_id = ?",
+                        (post_id, visitor_id),
+                    )
+                    current_count = max(0, current_count - 1)
+                    self._conn.execute(
+                        "UPDATE posts SET like_count = ? WHERE id = ?",
+                        (current_count, post_id),
+                    )
+
+                return {
+                    "postId": post_id,
+                    "liked": should_like,
+                    "likeCount": current_count,
+                }
+
+    def get_post_likes_summary(self, visitor_id: str | None = None) -> dict[str, Any]:
+        with self._lock:
+            post_rows = self._conn.execute(
+                "SELECT id, like_count FROM posts ORDER BY id ASC"
+            ).fetchall()
+            likes = {
+                str(row["id"]): max(0, int(row["like_count"] or 0))
+                for row in post_rows
+            }
+            liked_post_ids: list[int] = []
+            if visitor_id:
+                like_rows = self._conn.execute(
+                    "SELECT post_id FROM post_likes WHERE visitor_id = ? ORDER BY post_id ASC",
+                    (visitor_id,),
+                ).fetchall()
+                liked_post_ids = [int(r["post_id"]) for r in like_rows]
+            return {"likes": likes, "likedPostIds": liked_post_ids}
+
+    def increment_post_view(self, post_id: int) -> int | None:
+        with self._lock:
+            with self._conn:
+                cur = self._conn.execute(
+                    "UPDATE posts SET view_count = view_count + 1 WHERE id = ?",
+                    (post_id,),
+                )
+                if cur.rowcount == 0:
+                    return None
+                row = self._conn.execute(
+                    "SELECT view_count FROM posts WHERE id = ?", (post_id,)
+                ).fetchone()
+                return max(0, int(row["view_count"] or 0)) if row is not None else None
 
     def reorder_posts(self, ordered_ids: list[int]) -> list[dict[str, Any]] | None:
         with self._lock:
@@ -1355,9 +1559,16 @@ class SQLiteCMSStore:
                 "SELECT collection, next_id FROM sequences"
             ).fetchall()
             next_ids = {row["collection"]: int(row["next_id"]) for row in seq_rows}
+            like_rows = self._conn.execute(
+                "SELECT post_id, visitor_id FROM post_likes ORDER BY post_id ASC, visitor_id ASC"
+            ).fetchall()
+            post_likes: dict[str, list[str]] = {}
+            for row in like_rows:
+                post_likes.setdefault(str(row["post_id"]), []).append(row["visitor_id"])
             return {
                 "committee": self.list_committee(),
                 "posts": posts,
+                "post_likes": post_likes,
                 "media_links": self.list_media_links(),
                 "forms": self.list_forms(),
                 "next_ids": next_ids,
@@ -1644,8 +1855,21 @@ class PostgresCMSStore:
                 published_at TEXT NOT NULL DEFAULT '',
                 event_date TEXT NOT NULL DEFAULT '',
                 image_url TEXT NOT NULL DEFAULT '',
-                display_order INTEGER NULL
+                display_order INTEGER NULL,
+                like_count INTEGER NOT NULL DEFAULT 0,
+                view_count INTEGER NOT NULL DEFAULT 0
             )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS post_likes (
+                post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+                visitor_id TEXT NOT NULL,
+                PRIMARY KEY (post_id, visitor_id)
+            )
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS idx_post_likes_visitor_id
+                ON post_likes(visitor_id)
             """,
             """
             CREATE TABLE IF NOT EXISTS media_links (
@@ -1727,6 +1951,14 @@ class PostgresCMSStore:
                 conn.execute(
                     "ALTER TABLE posts ADD COLUMN display_order INTEGER NULL"
                 )
+            if "like_count" not in post_cols:
+                conn.execute(
+                    "ALTER TABLE posts ADD COLUMN like_count INTEGER NOT NULL DEFAULT 0"
+                )
+            if "view_count" not in post_cols:
+                conn.execute(
+                    "ALTER TABLE posts ADD COLUMN view_count INTEGER NOT NULL DEFAULT 0"
+                )
 
             row = conn.execute(
                 "SELECT value FROM metadata WHERE key = 'seeded'"
@@ -1745,6 +1977,7 @@ class PostgresCMSStore:
         self._run_in_tx(_init)
 
     def _write_snapshot_unlocked(self, conn: Any, snapshot: dict[str, Any]) -> None:
+        conn.execute("DELETE FROM post_likes")
         conn.execute("DELETE FROM media_links")
         conn.execute("DELETE FROM posts")
         conn.execute("DELETE FROM committee")
@@ -1778,8 +2011,9 @@ class PostgresCMSStore:
             conn.execute(
                 """
                 INSERT INTO posts (
-                    id, title, summary, category, published_at, event_date, image_url, display_order
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    id, title, summary, category, published_at, event_date, image_url,
+                    display_order, like_count, view_count
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """,
                 (
                     int(post["id"]),
@@ -1790,8 +2024,30 @@ class PostgresCMSStore:
                     post.get("eventDate", ""),
                     post.get("imageUrl", ""),
                     post.get("displayOrder"),
+                    max(0, int(post.get("likeCount", post.get("like_count", 0)) or 0)),
+                    max(0, int(post.get("viewCount", post.get("view_count", 0)) or 0)),
                 ),
             )
+
+        raw_post_likes = snapshot.get("post_likes", {})
+        if isinstance(raw_post_likes, dict):
+            valid_post_ids = {int(p["id"]) for p in posts}
+            for pid_key, visitors in raw_post_likes.items():
+                if not str(pid_key).isdigit() or not isinstance(visitors, list):
+                    continue
+                pid_int = int(pid_key)
+                if pid_int not in valid_post_ids:
+                    continue
+                for vid in visitors:
+                    if isinstance(vid, str) and vid:
+                        conn.execute(
+                            """
+                            INSERT INTO post_likes (post_id, visitor_id)
+                            VALUES (%s, %s)
+                            ON CONFLICT (post_id, visitor_id) DO NOTHING
+                            """,
+                            (pid_int, vid),
+                        )
 
         media_links = snapshot.get("media_links", [])
         for link in media_links:
@@ -2097,8 +2353,9 @@ class PostgresCMSStore:
             conn.execute(
                 """
                 INSERT INTO posts (
-                    id, title, summary, category, published_at, event_date, image_url, display_order
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    id, title, summary, category, published_at, event_date, image_url,
+                    display_order, like_count, view_count
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """,
                 (
                     post_id,
@@ -2109,6 +2366,8 @@ class PostgresCMSStore:
                     record.get("eventDate", ""),
                     record.get("imageUrl", ""),
                     display_order,
+                    max(0, int(record.get("likeCount", 0) or 0)),
+                    max(0, int(record.get("viewCount", 0) or 0)),
                 ),
             )
             if media_links:
@@ -2165,8 +2424,90 @@ class PostgresCMSStore:
 
     def delete_post(self, post_id: int) -> bool:
         def _op(conn: Any) -> bool:
+            conn.execute("DELETE FROM post_likes WHERE post_id = %s", (post_id,))
             cur = conn.execute("DELETE FROM posts WHERE id = %s", (post_id,))
             return cur.rowcount > 0
+
+        return self._run_in_tx(_op)
+
+    def set_post_like(
+        self, post_id: int, visitor_id: str, action: str = "toggle"
+    ) -> dict[str, Any] | None:
+        def _op(conn: Any) -> dict[str, Any] | None:
+            post_row = conn.execute(
+                "SELECT like_count FROM posts WHERE id = %s", (post_id,)
+            ).fetchone()
+            if post_row is None:
+                return None
+            current_count = max(0, int(post_row["like_count"] or 0))
+            existing_like = conn.execute(
+                "SELECT 1 FROM post_likes WHERE post_id = %s AND visitor_id = %s",
+                (post_id, visitor_id),
+            ).fetchone()
+            already_liked = existing_like is not None
+            should_like = (not already_liked) if action == "toggle" else (action == "like")
+
+            if should_like and not already_liked:
+                conn.execute(
+                    "INSERT INTO post_likes (post_id, visitor_id) VALUES (%s, %s)",
+                    (post_id, visitor_id),
+                )
+                current_count += 1
+                conn.execute(
+                    "UPDATE posts SET like_count = %s WHERE id = %s",
+                    (current_count, post_id),
+                )
+            elif not should_like and already_liked:
+                conn.execute(
+                    "DELETE FROM post_likes WHERE post_id = %s AND visitor_id = %s",
+                    (post_id, visitor_id),
+                )
+                current_count = max(0, current_count - 1)
+                conn.execute(
+                    "UPDATE posts SET like_count = %s WHERE id = %s",
+                    (current_count, post_id),
+                )
+
+            return {
+                "postId": post_id,
+                "liked": should_like,
+                "likeCount": current_count,
+            }
+
+        return self._run_in_tx(_op)
+
+    def get_post_likes_summary(self, visitor_id: str | None = None) -> dict[str, Any]:
+        def _op(conn: Any) -> dict[str, Any]:
+            post_rows = conn.execute(
+                "SELECT id, like_count FROM posts ORDER BY id ASC"
+            ).fetchall()
+            likes = {
+                str(row["id"]): max(0, int(row["like_count"] or 0))
+                for row in post_rows
+            }
+            liked_post_ids: list[int] = []
+            if visitor_id:
+                like_rows = conn.execute(
+                    "SELECT post_id FROM post_likes WHERE visitor_id = %s ORDER BY post_id ASC",
+                    (visitor_id,),
+                ).fetchall()
+                liked_post_ids = [int(r["post_id"]) for r in like_rows]
+            return {"likes": likes, "likedPostIds": liked_post_ids}
+
+        return self._run_in_tx(_op)
+
+    def increment_post_view(self, post_id: int) -> int | None:
+        def _op(conn: Any) -> int | None:
+            cur = conn.execute(
+                "UPDATE posts SET view_count = view_count + 1 WHERE id = %s",
+                (post_id,),
+            )
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                "SELECT view_count FROM posts WHERE id = %s", (post_id,)
+            ).fetchone()
+            return max(0, int(row["view_count"] or 0)) if row is not None else None
 
         return self._run_in_tx(_op)
 
@@ -2534,9 +2875,16 @@ class PostgresCMSStore:
                 "SELECT * FROM forms ORDER BY COALESCE(display_order, 9999) ASC, id ASC"
             ).fetchall()
             seq_rows = conn.execute("SELECT collection, next_id FROM sequences").fetchall()
+            like_rows = conn.execute(
+                "SELECT post_id, visitor_id FROM post_likes ORDER BY post_id ASC, visitor_id ASC"
+            ).fetchall()
+            post_likes: dict[str, list[str]] = {}
+            for row in like_rows:
+                post_likes.setdefault(str(row["post_id"]), []).append(row["visitor_id"])
             return {
                 "committee": [SQLiteCMSStore._row_to_committee(r) for r in committee_rows],
                 "posts": [SQLiteCMSStore._row_to_post(r, []) for r in post_rows],
+                "post_likes": post_likes,
                 "media_links": [SQLiteCMSStore._row_to_media_link(r) for r in link_rows],
                 "forms": [SQLiteCMSStore._row_to_form(r) for r in form_rows],
                 "next_ids": {row["collection"]: int(row["next_id"]) for row in seq_rows},
