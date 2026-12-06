@@ -230,14 +230,16 @@ test('writeCachedPublicSnapshot strips admin-only viewCount and view_count from 
   assert.equal('view_count' in cached.posts[0], false);
 });
 
-test('AnnouncementCard renders Facebook-style Like button and hides view count for public visitors', () => {
+test('AnnouncementCard renders emerald solidarity support button ("بوركت جهودكم") and hides view count for public visitors', () => {
   const unlikedHtml = renderToStaticMarkup(
     <AnnouncementCard post={samplePost} isLiked={false} likeCount={7} />
   );
   assert.match(unlikedHtml, /class="post-like-btn"/);
   assert.match(unlikedHtml, /aria-pressed="false"/);
   assert.match(unlikedHtml, /min-height:44px/);
-  assert.ok(unlikedHtml.includes('أعجبني'));
+  assert.match(unlikedHtml, /data-icon="solidarity-handshake"/);
+  assert.ok(unlikedHtml.includes('بوركت جهودكم'));
+  assert.ok(!unlikedHtml.includes('أعجبني'), 'Should replace generic Like label with community support phrase');
   assert.ok(unlikedHtml.includes('>7<'));
   assert.doesNotMatch(
     unlikedHtml,
@@ -254,6 +256,7 @@ test('AnnouncementCard renders Facebook-style Like button and hides view count f
   );
   assert.match(likedHtml, /post-like-btn--liked/);
   assert.match(likedHtml, /aria-pressed="true"/);
+  assert.ok(likedHtml.includes('بوركت جهودكم'));
   assert.ok(likedHtml.includes('>8<'));
 });
 
@@ -321,13 +324,13 @@ test('PostsAdminPanel displays viewCount and likeCount statistics for every anno
     />
   );
   assert.ok(html.includes('المشاهدات: 85'), 'Admin panel must show post view count');
-  assert.ok(html.includes('الإعجابات: 12'), 'Admin panel must show post like count');
+  assert.ok(html.includes('المباركات والتأييد: 12'), 'Admin panel must show post support/blessing count');
 });
 
-test('styles.css defines Facebook-style like button and admin view count badge classes', () => {
+test('styles.css defines emerald solidarity support button and admin view count badge classes', () => {
   const cssPath = path.resolve(process.cwd(), 'src', 'styles.css');
   const css = fs.readFileSync(cssPath, 'utf8');
   assert.match(css, /\.post-like-btn\b/);
-  assert.match(css, /\.post-like-btn--liked\b/);
+  assert.match(css, /\.post-like-btn--liked\b[\s\S]*?#0f766e/);
   assert.match(css, /\.post-views-badge\b/);
 });

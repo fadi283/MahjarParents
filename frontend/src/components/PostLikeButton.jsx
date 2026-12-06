@@ -18,8 +18,8 @@ export function PostLikeButton({
       : 0;
 
   const ariaLabel = isLiked
-    ? `إلغاء الإعجاب بـ "${postTitle || 'الإعلان'}"${safeCount > 0 ? ` (${safeCount})` : ''}`
-    : `أعجبني "${postTitle || 'الإعلان'}"${safeCount > 0 ? ` (${safeCount})` : ''}`;
+    ? `إلغاء التأييد والمباركة لـ "${postTitle || 'الإعلان'}"${safeCount > 0 ? ` (${safeCount})` : ''}`
+    : `بوركت جهودكم — تأييد ومساندة "${postTitle || 'الإعلان'}"${safeCount > 0 ? ` (${safeCount})` : ''}`;
 
   return (
     <button
@@ -33,10 +33,11 @@ export function PostLikeButton({
     >
       <svg
         className="post-like-btn__icon"
+        data-icon="solidarity-handshake"
         viewBox="0 0 24 24"
-        width="18"
-        height="18"
-        fill={isLiked ? 'currentColor' : 'none'}
+        width="19"
+        height="19"
+        fill="none"
         stroke="currentColor"
         strokeWidth="2"
         strokeLinecap="round"
@@ -44,9 +45,13 @@ export function PostLikeButton({
         aria-hidden="true"
         focusable="false"
       >
-        <path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3" />
+        <path d="m11 17 2 2a1 1 0 1 0 3-3" />
+        <path d="m14 14 2.5 2.5a1 1 0 1 0 3-3l-3.88-3.88a3 3 0 0 0-4.24 0l-.88.88a1 1 0 1 1-3-3l2.81-2.81a5.79 5.79 0 0 1 7.06-.87l.47.28a2 2 0 0 0 1.42.25L21 4" />
+        <path d="m21 3 1 11h-2" />
+        <path d="M3 3 2 14l6.5 6.5a1 1 0 1 0 3-3" />
+        <path d="M3 4h8" />
       </svg>
-      <span className="post-like-btn__label">أعجبني</span>
+      <span className="post-like-btn__label">بوركت جهودكم</span>
       {safeCount > 0 && (
         <span className="post-like-btn__count" aria-hidden="true">
           {safeCount}

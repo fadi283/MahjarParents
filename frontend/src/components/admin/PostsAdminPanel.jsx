@@ -564,7 +564,7 @@ export default function PostsAdminPanel({
                           المشاهدات: {viewCount}
                         </span>
                         <span className="admin-item__stat admin-item__stat--likes">
-                          الإعجابات: {likeCount}
+                          المباركات والتأييد: {likeCount}
                         </span>
                       </div>
                     </div>

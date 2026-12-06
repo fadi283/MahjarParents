@@ -468,9 +468,9 @@ textarea:focus-visible {
 }
 
 .post-like-btn:hover:not(:disabled) {
-  background: #f0f6ff;
-  border-color: #93c5fd;
-  color: #1877f2;
+  background: rgba(15, 118, 110, 0.08);
+  border-color: rgba(15, 118, 110, 0.45);
+  color: #0f766e;
 }
 
 .post-like-btn:active:not(:disabled) {
@@ -478,7 +478,7 @@ textarea:focus-visible {
 }
 
 .post-like-btn:focus-visible {
-  outline: 2px solid #1877f2;
+  outline: 2px solid #0f766e;
   outline-offset: 2px;
 }
 
@@ -488,15 +488,15 @@ textarea:focus-visible {
 }
 
 .post-like-btn--liked {
-  background: #e7f3ff;
-  border-color: #1877f2;
-  color: #1877f2;
+  background: rgba(15, 118, 110, 0.12);
+  border-color: #0f766e;
+  color: #0f766e;
 }
 
 .post-like-btn--liked:hover:not(:disabled) {
-  background: #d8ebff;
-  border-color: #166fe5;
-  color: #166fe5;
+  background: rgba(15, 118, 110, 0.18);
+  border-color: #0d655e;
+  color: #0d655e;
 }
 
 .post-like-btn__icon {
@@ -505,7 +505,7 @@ textarea:focus-visible {
 }
 
 .post-like-btn--liked .post-like-btn__icon {
-  transform: scale(1.1);
+  transform: scale(1.08);
 }
 
 .post-like-btn__count {
@@ -515,7 +515,7 @@ textarea:focus-visible {
   min-width: 1.5rem;
   padding: 0.05rem 0.45rem;
   border-radius: 999px;
-  background: rgba(24, 119, 242, 0.12);
+  background: rgba(15, 118, 110, 0.14);
   color: inherit;
   font-size: 0.82rem;
   font-weight: 700;
@@ -523,7 +523,7 @@ textarea:focus-visible {
 }
 
 .post-like-btn--liked .post-like-btn__count {
-  background: #1877f2;
+  background: #0f766e;
   color: #ffffff;
 }
 
@@ -534,9 +534,9 @@ textarea:focus-visible {
   min-height: 36px;
   padding: 0.25rem 0.7rem;
   border-radius: 999px;
-  border: 1px solid rgba(15, 118, 110, 0.24);
-  background: rgba(15, 118, 110, 0.08);
-  color: #0f766e;
+  border: 1px solid rgba(51, 65, 85, 0.2);
+  background: #f1f5f9;
+  color: #334155;
   font-size: 0.82rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -1806,13 +1806,13 @@ textarea:focus-visible {
 }
 
 .admin-item__stat--views {
-  background: rgba(15, 118, 110, 0.1);
-  color: #0f766e;
+  background: #f1f5f9;
+  color: #334155;
 }
 
 .admin-item__stat--likes {
-  background: rgba(24, 119, 242, 0.1);
-  color: #1877f2;
+  background: rgba(15, 118, 110, 0.12);
+  color: #0f766e;
 }
 
 .admin-item--draggable {
