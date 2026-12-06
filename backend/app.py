@@ -103,6 +103,7 @@ _FORM_TYPE_PRIORITY = {
     "event_registration": 3,
 }
 POST_SUMMARY_MAX_LENGTH = 280
+POST_CONTENT_MAX_LENGTH = 100_000
 MAX_POSTS_LIMIT = 100
 SAFE_VISITOR_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 ALLOWED_POST_LIKE_ACTIONS = ("toggle", "like", "unlike")
@@ -1116,8 +1117,9 @@ def _parse_post_payload(payload: dict, partial: bool = False) -> tuple[dict, lis
             raw_summary,
             "summary",
             required=not partial,
-            max_length=1000,
+            max_length=POST_CONTENT_MAX_LENGTH,
             allow_newlines=True,
+            allow_markdown=True,
         )
 
     if not partial or "category" in payload:
@@ -1533,7 +1535,7 @@ def create_app(test_config=None):
             _get_setting("MAHJAR_MAX_CONTENT_LENGTH"), 6 * 1024 * 1024, min_value=1024
         ),
         "MAX_JSON_BODY_BYTES": parse_int(
-            _get_setting("MAHJAR_MAX_JSON_BODY_BYTES"), 64 * 1024, min_value=64
+            _get_setting("MAHJAR_MAX_JSON_BODY_BYTES"), 768 * 1024, min_value=64
         ),
         "MAX_JSON_DEPTH": parse_int(
             _get_setting("MAHJAR_MAX_JSON_DEPTH"), 8, min_value=1

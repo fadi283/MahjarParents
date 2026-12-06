@@ -584,8 +584,8 @@ def configure_platform_security(
         flask_app.config.get("MAX_QUERY_PARAM_LENGTH", 2048), 2048, min_value=1
     )
     max_json_bytes = parse_int(
-        flask_app.config.get("MAX_JSON_BODY_BYTES", 64 * 1024),
-        64 * 1024,
+        flask_app.config.get("MAX_JSON_BODY_BYTES", 768 * 1024),
+        768 * 1024,
         min_value=64,
     )
     max_json_depth = parse_int(

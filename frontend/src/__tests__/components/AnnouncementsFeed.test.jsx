@@ -248,8 +248,11 @@ test('AnnouncementCard omits show-more toggle for short posts and renders "عر�
   assert.ok(!shortHtml.includes('عرض المزيد...'), 'Short post must not render show-more button');
   assert.ok(!shortHtml.includes('عرض أقل'), 'Short post must not render show-less button');
 
-  const fullLongText =
-    'استمراراً لجهود اللجنة في توفير بيئة مدرسية آمنة ومريحة لأبنائنا، تم بحمد الله إنجاز المرحلة الأولى من مشروع العريشة. وتتقدم اللجنة بجزيل الشكر للأخ محمد شاكر إغبارية على مبادرته الكريمة. كما ندعوكم للمساهمة في دعم واستكمال هذا العمل المبارك، وذلك عبر التواصل مع أعضاء اللجنة أو المساهمة المباشرة في تكاليف التظليل الإضافية وتجهيز المقاعد للطلاب.';
+  const fullLongText = Array.from(
+    { length: 12 },
+    (_, idx) =>
+      `السطر رقم ${idx + 1}: استمراراً لجهود اللجنة في توفير بيئة مدرسية آمنة ومريحة لأبنائنا في مدرسة المحجر.`
+  ).join('\n');
   const truncatedFromApi = fullLongText.slice(0, 220).trimEnd() + '…';
 
   const apiPostWithContent = {
@@ -266,8 +269,8 @@ test('AnnouncementCard omits show-more toggle for short posts and renders "عر�
     <AnnouncementCard post={apiPostWithContent} />
   );
   assert.ok(
-    collapsedApiHtml.includes('عرض المزيد...'),
-    'Long post must render "عرض المزيد..." toggle button'
+    collapsedApiHtml.includes('اقرأ المزيد'),
+    'Long post (>10 non-empty lines) must render "اقرأ المزيد" toggle button'
   );
   assert.match(
     collapsedApiHtml,
@@ -275,8 +278,12 @@ test('AnnouncementCard omits show-more toggle for short posts and renders "عر�
     'Collapsed toggle button must expose aria-expanded="false"'
   );
   assert.ok(
-    !collapsedApiHtml.includes('تجهيز المقاعد للطلاب.'),
-    'Collapsed card must hide overflow text until expanded'
+    collapsedApiHtml.includes('السطر رقم 10:'),
+    'Collapsed card must always show the first 10 non-empty lines'
+  );
+  assert.ok(
+    !collapsedApiHtml.includes('السطر رقم 11:'),
+    'Collapsed card must hide lines after the 10th non-empty line until expanded'
   );
   assert.doesNotMatch(
     collapsedApiHtml,
@@ -288,7 +295,7 @@ test('AnnouncementCard omits show-more toggle for short posts and renders "عر�
     <AnnouncementCard post={apiPostWithContent} initialExpanded />
   );
   assert.ok(
-    expandedApiHtml.includes('تجهيز المقاعد للطلاب.'),
+    expandedApiHtml.includes('السطر رقم 12:'),
     'Expanded card must display the full announcement text'
   );
   assert.ok(
@@ -306,37 +313,47 @@ test('AnnouncementCard omits show-more toggle for short posts and renders "عر�
     'Expanded card must not duplicate full content below the image'
   );
 
-  const longSummaryOnlyPost = {
+  const tenLinesWithBlanksPost = {
     id: 502,
-    title: 'إعلان طويل بدون حقل content',
-    summary: fullLongText,
+    title: 'إعلان من عشر أسطر بالضبط مع فراغات بين الفقرات',
+    summary: Array.from(
+      { length: 10 },
+      (_, idx) => `سطر محتوى رقم ${idx + 1}: تفاصيل واضحة للأهالي الكرام حول النشاط المدرسي.`
+    ).join('\n\n'),
     category: 'general',
     publishedAt: '2026-11-21T10:00:00Z',
   };
-  const longSummaryCollapsedHtml = renderToStaticMarkup(
-    <AnnouncementCard post={longSummaryOnlyPost} />
+  const tenLinesHtml = renderToStaticMarkup(
+    <AnnouncementCard post={tenLinesWithBlanksPost} />
   );
-  assert.ok(longSummaryCollapsedHtml.includes('عرض المزيد...'));
-  assert.ok(!longSummaryCollapsedHtml.includes('تجهيز المقاعد للطلاب.'));
+  assert.ok(
+    !tenLinesHtml.includes('اقرأ المزيد'),
+    'Post with exactly 10 non-empty lines must display all 10 lines without "اقرأ المزيد"'
+  );
+  assert.ok(tenLinesHtml.includes('سطر محتوى رقم 10:'));
 
-  const multilinePost = {
+  const elevenLinesPost = {
     id: 503,
-    title: 'إعلان متعدد الأسطر',
-    summary: 'السطر الأول\nالسطر الثاني\nالسطر الثالث\nالسطر الرابع\nالسطر الخامس المخفي',
+    title: 'إعلان من أحد عشر سطراً',
+    summary: Array.from(
+      { length: 11 },
+      (_, idx) => `السطر ${idx + 1}${idx === 10 ? ' المخفي' : ''}`
+    ).join('\n'),
     category: 'general',
     publishedAt: '2026-11-20T10:00:00Z',
   };
-  const multilineCollapsedHtml = renderToStaticMarkup(
-    <AnnouncementCard post={multilinePost} />
+  const elevenCollapsedHtml = renderToStaticMarkup(
+    <AnnouncementCard post={elevenLinesPost} />
   );
-  assert.ok(multilineCollapsedHtml.includes('عرض المزيد...'));
-  assert.ok(!multilineCollapsedHtml.includes('السطر الخامس المخفي'));
+  assert.ok(elevenCollapsedHtml.includes('اقرأ المزيد'));
+  assert.ok(elevenCollapsedHtml.includes('السطر 10'));
+  assert.ok(!elevenCollapsedHtml.includes('السطر 11 المخفي'));
 
-  const multilineExpandedHtml = renderToStaticMarkup(
-    <AnnouncementCard post={multilinePost} initialExpanded />
+  const elevenExpandedHtml = renderToStaticMarkup(
+    <AnnouncementCard post={elevenLinesPost} initialExpanded />
   );
-  assert.ok(multilineExpandedHtml.includes('السطر الخامس المخفي'));
-  assert.ok(multilineExpandedHtml.includes('عرض أقل'));
+  assert.ok(elevenExpandedHtml.includes('السطر 11 المخفي'));
+  assert.ok(elevenExpandedHtml.includes('عرض أقل'));
 });
 
 test('styles.css defines accessible >= 44x44px toggle button and pre-line wrapping for announcement text', () => {

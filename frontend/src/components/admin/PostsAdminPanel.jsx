@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { CATEGORY_LABELS, formatArabicDate } from '../AnnouncementCard.jsx';
+import MarkdownContent from '../MarkdownContent.jsx';
 import {
   ADMIN_POST_CATEGORY_OPTIONS,
+  POST_CONTENT_MAX_LENGTH,
   validatePostInput,
 } from '../../utils/adminValidation.js';
 import { movePostInList, reorderPostsByDrag } from '../../utils/adminState.js';
@@ -40,6 +42,22 @@ function resolvePostFullText(item = null) {
   return '';
 }
 
+const ADMIN_LIST_PREVIEW_MAX_LENGTH = 280;
+
+function formatAdminListPreview(text) {
+  const cleaned = String(text ?? '').replace(/\r\n?/g, '\n').trim();
+  if (cleaned.length <= ADMIN_LIST_PREVIEW_MAX_LENGTH) {
+    return cleaned;
+  }
+  const cutoff = ADMIN_LIST_PREVIEW_MAX_LENGTH - 1;
+  let sliced = cleaned.slice(0, cutoff);
+  const lastSpace = Math.max(sliced.lastIndexOf(' '), sliced.lastIndexOf('\n'));
+  if (lastSpace >= Math.floor(cutoff * 0.6)) {
+    sliced = sliced.slice(0, lastSpace);
+  }
+  return `${sliced.trimEnd()}…`;
+}
+
 export function buildPostFormState(item = null) {
   return {
     title: item?.title ?? '',
@@ -70,6 +88,7 @@ export default function PostsAdminPanel({
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [draggedPostId, setDraggedPostId] = useState(null);
   const [dragOverPostId, setDragOverPostId] = useState(null);
+  const [showMarkdownPreview, setShowMarkdownPreview] = useState(false);
 
   const isEditing = editingId !== null && editingId !== undefined;
 
@@ -78,6 +97,7 @@ export default function PostsAdminPanel({
     setFormState(buildPostFormState(null));
     setFieldErrors({});
     setUploadStatus('');
+    setShowMarkdownPreview(false);
   };
 
   const handleFieldChange = (field, value) => {
@@ -395,18 +415,49 @@ export default function PostsAdminPanel({
           </div>
 
           <div className="admin-field">
-            <label htmlFor="post-summary" className="admin-field__label">
-              نص الإعلان أو التفاصيل *
-            </label>
-            <textarea
-              id="post-summary"
-              rows={4}
-              className="admin-textarea"
-              value={formState.summary}
-              onChange={(e) => handleFieldChange('summary', e.target.value)}
-              disabled={isBusy}
-              required
-            />
+            <div className="admin-md-toolbar">
+              <label htmlFor="post-summary" className="admin-field__label">
+                نص الإعلان أو التفاصيل *
+              </label>
+              <div className="admin-md-toolbar__controls">
+                <span className="admin-field__counter" aria-live="polite">
+                  {formState.summary.length.toLocaleString('en-US')} / {POST_CONTENT_MAX_LENGTH.toLocaleString('en-US')}
+                </span>
+                <button
+                  type="button"
+                  className="admin-btn admin-btn--secondary admin-md-toolbar__preview-btn"
+                  style={TOUCH_TARGET_STYLE}
+                  aria-pressed={showMarkdownPreview ? 'true' : 'false'}
+                  onClick={() => setShowMarkdownPreview((prev) => !prev)}
+                  disabled={isBusy}
+                >
+                  {showMarkdownPreview ? 'العودة للمحرر' : 'معاينة التنسيق'}
+                </button>
+              </div>
+            </div>
+            <span className="admin-field__hint">
+              يدعم تنسيق Markdown مثل: **خط عريض**، *مائل*، # عنوان، - قائمة، &gt; اقتباس، [رابط](https://...) وحتى 100,000 حرف.
+            </span>
+            {showMarkdownPreview ? (
+              <div className="admin-md-preview" aria-label="معاينة تنسيق Markdown">
+                {formState.summary.trim() ? (
+                  <MarkdownContent content={formState.summary} />
+                ) : (
+                  <p className="admin-field__hint">لا يوجد نص للمعاينة حالياً.</p>
+                )}
+              </div>
+            ) : (
+              <textarea
+                id="post-summary"
+                rows={6}
+                maxLength={POST_CONTENT_MAX_LENGTH}
+                className="admin-textarea"
+                value={formState.summary}
+                onChange={(e) => handleFieldChange('summary', e.target.value)}
+                disabled={isBusy}
+                required
+              />
+            )}
             <FieldError message={fieldErrors.summary} />
           </div>
 
@@ -555,7 +606,9 @@ export default function PostsAdminPanel({
                         <strong className="admin-item__title">{post.title}</strong>
                         <span className="admin-badge">{catLabel}</span>
                       </div>
-                      <p className="admin-item__desc">{resolvePostFullText(post)}</p>
+                      <p className="admin-item__desc">
+                        {formatAdminListPreview(resolvePostFullText(post))}
+                      </p>
                       <div className="admin-item__meta">
                         {publishedAt && <span>النشر: {formatArabicDate(publishedAt)}</span>}
                         {eventDate && <span>موعد الفعالية: {formatArabicDate(eventDate)}</span>}

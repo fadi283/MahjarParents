@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { CATEGORY_LABELS, formatArabicDate } from './AnnouncementCard.jsx';
+import MarkdownContent from './MarkdownContent.jsx';
 import PostMediaGallery from './PostMediaGallery.jsx';
 import { AdminViewCountBadge, PostLikeButton } from './PostLikeButton.jsx';
 import ShareActions from './ShareActions.jsx';
@@ -123,7 +124,7 @@ export default function PostDetailView({
         )}
       </header>
 
-      {body && <p className="post-detail__content">{body}</p>}
+      {body && <MarkdownContent content={body} className="post-detail__content" />}
 
       <PostMediaGallery post={post} />
 
