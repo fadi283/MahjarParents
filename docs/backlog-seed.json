@@ -318,5 +318,23 @@
     "title": "[TASK] Task 4.7.2: Frontend Facebook-Style Like Toggle & Admin-Only View Counts UI",
     "labels": ["type:task", "priority:p1", "status:in-progress", "area:frontend"],
     "body": "### Task Description\nCreate `frontend/src/utils/postEngagement.js` for anonymous visitor IDs, local liked-post state, per-session view tracking, and backend sync. Add a Facebook-style RTL Like/Unlike button (`>= 44x44px`) to `AnnouncementCard.jsx` and `PostDetailView.jsx`, strip `viewCount` from public `localStorage` snapshots in `publicApi.js`, and render view counts exclusively for authenticated admins in `PostsAdminPanel.jsx` and (when signed in as admin) on announcements.\n\n### Definition of Done\n- [ ] Failing TDD frontend tests written first covering like/unlike toggle, optimistic sync, session view deduplication, and strict hiding of view counts from non-admin visitors (Red)\n- [ ] `postEngagement.js`, `AnnouncementCard.jsx`, `PostDetailView.jsx`, `AnnouncementsFeed.jsx`, `PostsAdminPanel.jsx`, `AdminDashboard.jsx`, `App.jsx`, `publicApi.js`, and `styles.css` updated cleanly (Green)\n- [ ] `npm run test:frontend:fast` and `npm --prefix frontend run build` + `build:verify` pass"
+  },
+  {
+    "key": "story-4.8",
+    "type": "story",
+    "parent": "epic-4",
+    "state": "open",
+    "title": "[STORY] Story 4.8: Direct Scroll to Shared Post Title on Deep-Link Load",
+    "labels": ["type:story", "priority:p1", "status:in-progress", "area:frontend"],
+    "body": "### User Story\nAs a parent opening a shared announcement link (e.g. from WhatsApp), I want the viewport to start directly at the post title/header rather than the committee logo banner while still allowing me to scroll up freely to view the toolbar and committee header.\n\n### Acceptance Criteria\n- [ ] Opening a shared post link (`/posts/<id>`, `#post-<id>`, or `?post=<id>`) automatically scrolls to the post header/title once the post renders (including after async hydration).\n- [ ] The scrolled position clears the sticky navigation bar cleanly on both mobile and desktop viewports with zero clipping.\n- [ ] Short posts still provide enough viewport scroll room so the post title starts at the top of the screen while keeping the committee header accessible when scrolling up.\n- [ ] Upward scrolling is never locked or re-triggered on subsequent re-renders (e.g., liking the post or background hydration completing)."
+  },
+  {
+    "key": "task-4.8.1",
+    "type": "task",
+    "parent": "story-4.8",
+    "state": "open",
+    "title": "[TASK] Task 4.8.1: Auto-Scroll Shared Post View to Post Title While Preserving Upward Scroll",
+    "labels": ["type:task", "priority:p1", "status:in-progress", "area:frontend"],
+    "body": "### Task Description\nAdd a cancel-safe `scheduleScrollToPostHeader` helper and one-time per-post scroll effect in `frontend/src/components/PostDetailView.jsx` targeting the post header/title block, mark the focused detail section in `frontend/src/components/AnnouncementsFeed.jsx`, and add responsive sticky-nav `scroll-margin-top` and detail viewport `min-height` rules in `frontend/src/styles.css` so opening any shared post positions the post title at the top of the viewport immediately while letting users scroll up freely to the committee header.\n\n### Definition of Done\n- [ ] Failing TDD frontend tests added in `frontend/src/__tests__/features/PostSharePreview.test.jsx` covering scroll scheduling, instant-with-fallback behavior, cancellation, null safety, and CSS scroll-margin/min-height rules (Red)\n- [ ] `PostDetailView.jsx`, `AnnouncementsFeed.jsx`, and `styles.css` updated preserving RTL and `>= 44x44px` touch targets (Green)\n- [ ] Targeted frontend tests and `npm --prefix frontend run build` + `build:verify` pass"
   }
 ]

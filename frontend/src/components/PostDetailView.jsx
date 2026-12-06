@@ -1,9 +1,75 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { CATEGORY_LABELS, formatArabicDate } from './AnnouncementCard.jsx';
 import MarkdownContent from './MarkdownContent.jsx';
 import PostMediaGallery from './PostMediaGallery.jsx';
 import { AdminViewCountBadge, PostLikeButton } from './PostLikeButton.jsx';
 import ShareActions from './ShareActions.jsx';
+
+export function scheduleScrollToPostHeader(
+  element,
+  { behavior = 'instant', scheduleFrame, cancelFrame, onScrolled } = {}
+) {
+  if (!element || typeof element.scrollIntoView !== 'function') {
+    return () => {};
+  }
+
+  let cancelled = false;
+  let frameId1 = null;
+  let frameId2 = null;
+
+  const performScroll = () => {
+    if (cancelled) return;
+    try {
+      element.scrollIntoView({ behavior, block: 'start' });
+    } catch {
+      element.scrollIntoView({ behavior: 'auto', block: 'start' });
+    }
+    if (typeof onScrolled === 'function') {
+      onScrolled();
+    }
+  };
+
+  if (typeof scheduleFrame === 'function') {
+    frameId1 = scheduleFrame(performScroll);
+    return () => {
+      cancelled = true;
+      if (frameId1 !== null && typeof cancelFrame === 'function') {
+        cancelFrame(frameId1);
+      }
+    };
+  }
+
+  if (
+    scheduleFrame === undefined &&
+    typeof window !== 'undefined' &&
+    typeof window.requestAnimationFrame === 'function'
+  ) {
+    const cancelRaf =
+      typeof cancelFrame === 'function'
+        ? cancelFrame
+        : typeof window.cancelAnimationFrame === 'function'
+          ? window.cancelAnimationFrame.bind(window)
+          : null;
+
+    frameId1 = window.requestAnimationFrame(() => {
+      if (cancelled) return;
+      frameId2 = window.requestAnimationFrame(performScroll);
+    });
+
+    return () => {
+      cancelled = true;
+      if (cancelRaf) {
+        if (frameId1 !== null) cancelRaf(frameId1);
+        if (frameId2 !== null) cancelRaf(frameId2);
+      }
+    };
+  }
+
+  performScroll();
+  return () => {
+    cancelled = true;
+  };
+}
 
 export default function PostDetailView({
   post,
@@ -18,17 +84,32 @@ export default function PostDetailView({
   onPostViewed,
 }) {
   const postId = post?.id;
+  const normalizedPostId =
+    postId !== null && postId !== undefined && String(postId).trim() !== ''
+      ? String(postId).trim()
+      : null;
+  const headerRef = useRef(null);
+  const lastScrolledPostIdRef = useRef(null);
 
   useEffect(() => {
-    if (
-      typeof onPostViewed === 'function' &&
-      postId !== null &&
-      postId !== undefined &&
-      String(postId).trim() !== ''
-    ) {
+    if (typeof onPostViewed === 'function' && normalizedPostId) {
       onPostViewed(postId);
     }
-  }, [postId, onPostViewed]);
+  }, [postId, normalizedPostId, onPostViewed]);
+
+  useEffect(() => {
+    if (!normalizedPostId || !headerRef.current) {
+      return undefined;
+    }
+    if (lastScrolledPostIdRef.current === normalizedPostId) {
+      return undefined;
+    }
+    return scheduleScrollToPostHeader(headerRef.current, {
+      onScrolled: () => {
+        lastScrolledPostIdRef.current = normalizedPostId;
+      },
+    });
+  }, [normalizedPostId]);
 
   if (!post) return null;
 
@@ -94,7 +175,7 @@ export default function PostDetailView({
         />
       </div>
 
-      <header className="post-detail__header">
+      <header ref={headerRef} className="post-detail__header">
         <div className="post-detail__meta">
           <span
             className={`announcement-card__badge announcement-card__badge--${category}`}
