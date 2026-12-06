@@ -1,10 +1,45 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { CATEGORY_LABELS, formatArabicDate } from './AnnouncementCard.jsx';
 import PostMediaGallery from './PostMediaGallery.jsx';
+import { AdminViewCountBadge, PostLikeButton } from './PostLikeButton.jsx';
 import ShareActions from './ShareActions.jsx';
 
-export default function PostDetailView({ post, onClose, shareBaseUrl }) {
+export default function PostDetailView({
+  post,
+  onClose,
+  shareBaseUrl,
+  isLiked = false,
+  likeCount,
+  isLikeBusy = false,
+  onToggleLike,
+  showViewCount = false,
+  viewCount,
+  onPostViewed,
+}) {
+  const postId = post?.id;
+
+  useEffect(() => {
+    if (
+      typeof onPostViewed === 'function' &&
+      postId !== null &&
+      postId !== undefined &&
+      String(postId).trim() !== ''
+    ) {
+      onPostViewed(postId);
+    }
+  }, [postId, onPostViewed]);
+
   if (!post) return null;
+
+  const resolvedLikeCount =
+    typeof likeCount === 'number'
+      ? likeCount
+      : Number(post.likeCount ?? post.like_count ?? 0) || 0;
+  const resolvedViewCount = showViewCount
+    ? typeof viewCount === 'number'
+      ? viewCount
+      : Number(post.viewCount ?? post.view_count ?? 0) || 0
+    : null;
 
   const title = (post.title ?? '').trim();
   const body =
@@ -91,6 +126,23 @@ export default function PostDetailView({ post, onClose, shareBaseUrl }) {
       {body && <p className="post-detail__content">{body}</p>}
 
       <PostMediaGallery post={post} />
+
+      <div className="post-detail__engagement-bar">
+        <PostLikeButton
+          postTitle={title}
+          isLiked={Boolean(isLiked)}
+          likeCount={resolvedLikeCount}
+          isBusy={Boolean(isLikeBusy)}
+          onToggle={() => {
+            if (typeof onToggleLike === 'function') {
+              onToggleLike(post.id);
+            }
+          }}
+        />
+        {showViewCount && resolvedViewCount !== null && (
+          <AdminViewCountBadge viewCount={resolvedViewCount} />
+        )}
+      </div>
     </article>
   );
 }

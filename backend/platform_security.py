@@ -88,6 +88,7 @@ _WEAK_PASSWORDS = frozenset({
 })
 _UNSAFE_HEADER_RE = re.compile(r"[\x00-\x1f\x7f\r\n]")
 _ORIGIN_SPACE_RE = re.compile(r"[\s\x00-\x1f\x7f]")
+_POST_ENGAGEMENT_PATH_RE = re.compile(r"^/api/posts/\d+/(?:like|view)$")
 
 
 class SecurityConfigError(RuntimeError):
@@ -497,6 +498,12 @@ def _classify_rate_limit_route(
             "public_write",
             int(config.get("RATE_LIMIT_PUBLIC_WRITE_REQUESTS", 30)),
             int(config.get("RATE_LIMIT_PUBLIC_WRITE_WINDOW_SECONDS", 60)),
+        )
+    if upper_method == "POST" and _POST_ENGAGEMENT_PATH_RE.match(path):
+        return (
+            "public_engagement",
+            int(config.get("RATE_LIMIT_ENGAGEMENT_REQUESTS", 120)),
+            int(config.get("RATE_LIMIT_ENGAGEMENT_WINDOW_SECONDS", 60)),
         )
     return None
 

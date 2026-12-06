@@ -65,8 +65,44 @@ export default function AnnouncementsFeed({
   activePostId = null,
   onClosePost,
   isLoadingPost = false,
+  likedPostIds = [],
+  likeCountsByPostId = {},
+  pendingLikePostIds = [],
+  onToggleLike,
+  showViewCount = false,
+  adminViewCountsByPostId = {},
+  onPostViewed,
 }) {
   const visiblePosts = sortAndFilterPosts(posts, 'all');
+  const likedSet = new Set(
+    Array.isArray(likedPostIds) ? likedPostIds.map((id) => String(id)) : []
+  );
+  const pendingLikeSet = new Set(
+    Array.isArray(pendingLikePostIds)
+      ? pendingLikePostIds.map((id) => String(id))
+      : []
+  );
+  const resolveLikeCount = (post) => {
+    const key = String(post?.id ?? '');
+    if (
+      likeCountsByPostId &&
+      Object.prototype.hasOwnProperty.call(likeCountsByPostId, key)
+    ) {
+      return Number(likeCountsByPostId[key]) || 0;
+    }
+    return Number(post?.likeCount ?? post?.like_count ?? 0) || 0;
+  };
+  const resolveAdminViewCount = (post) => {
+    if (!showViewCount) return undefined;
+    const key = String(post?.id ?? '');
+    if (
+      adminViewCountsByPostId &&
+      Object.prototype.hasOwnProperty.call(adminViewCountsByPostId, key)
+    ) {
+      return Number(adminViewCountsByPostId[key]) || 0;
+    }
+    return Number(post?.viewCount ?? post?.view_count ?? 0) || 0;
+  };
   const normalizedActivePostId =
     activePostId !== null &&
     activePostId !== undefined &&
@@ -94,6 +130,13 @@ export default function AnnouncementsFeed({
             post={matchedPost}
             onClose={onClosePost}
             shareBaseUrl={shareBaseUrl}
+            isLiked={likedSet.has(String(matchedPost.id))}
+            likeCount={resolveLikeCount(matchedPost)}
+            isLikeBusy={pendingLikeSet.has(String(matchedPost.id))}
+            onToggleLike={onToggleLike}
+            showViewCount={showViewCount}
+            viewCount={resolveAdminViewCount(matchedPost)}
+            onPostViewed={onPostViewed}
           />
         ) : isLoadingPost ? (
           <div className="post-detail__status" role="status">
@@ -153,6 +196,13 @@ export default function AnnouncementsFeed({
               <AnnouncementCard
                 post={post}
                 shareBaseUrl={shareBaseUrl}
+                isLiked={likedSet.has(String(post.id))}
+                likeCount={resolveLikeCount(post)}
+                isLikeBusy={pendingLikeSet.has(String(post.id))}
+                onToggleLike={onToggleLike}
+                showViewCount={showViewCount}
+                viewCount={resolveAdminViewCount(post)}
+                onPostViewed={onPostViewed}
               />
             </div>
           ))}

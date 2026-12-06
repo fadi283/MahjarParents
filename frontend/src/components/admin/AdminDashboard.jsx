@@ -22,6 +22,7 @@ export default function AdminDashboard({
   apiClient = adminApi,
   onExitAdmin,
   onDataChanged,
+  onAuthChange,
   initialAuth = null,
   initialSection = 'committee',
   initialData = null,
@@ -51,6 +52,14 @@ export default function AdminDashboard({
 
   const onDataChangedRef = useRef(onDataChanged);
   onDataChangedRef.current = onDataChanged;
+  const onAuthChangeRef = useRef(onAuthChange);
+  onAuthChangeRef.current = onAuthChange;
+
+  useEffect(() => {
+    if (typeof onAuthChangeRef.current === 'function') {
+      onAuthChangeRef.current(Boolean(auth?.authenticated));
+    }
+  }, [auth]);
 
   const notifyParent = useCallback((nextState) => {
     if (typeof onDataChangedRef.current === 'function') {

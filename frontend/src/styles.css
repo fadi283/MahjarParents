@@ -448,6 +448,113 @@ textarea:focus-visible {
   margin-inline-start: auto;
 }
 
+.post-like-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0.45rem 0.9rem;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface, #ffffff);
+  color: var(--color-text, #1f2937);
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
+}
+
+.post-like-btn:hover:not(:disabled) {
+  background: #f0f6ff;
+  border-color: #93c5fd;
+  color: #1877f2;
+}
+
+.post-like-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.post-like-btn:focus-visible {
+  outline: 2px solid #1877f2;
+  outline-offset: 2px;
+}
+
+.post-like-btn:disabled {
+  opacity: 0.72;
+  cursor: wait;
+}
+
+.post-like-btn--liked {
+  background: #e7f3ff;
+  border-color: #1877f2;
+  color: #1877f2;
+}
+
+.post-like-btn--liked:hover:not(:disabled) {
+  background: #d8ebff;
+  border-color: #166fe5;
+  color: #166fe5;
+}
+
+.post-like-btn__icon {
+  flex-shrink: 0;
+  transition: transform 0.16s ease;
+}
+
+.post-like-btn--liked .post-like-btn__icon {
+  transform: scale(1.1);
+}
+
+.post-like-btn__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.5rem;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  background: rgba(24, 119, 242, 0.12);
+  color: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.post-like-btn--liked .post-like-btn__count {
+  background: #1877f2;
+  color: #ffffff;
+}
+
+.post-views-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 36px;
+  padding: 0.25rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 118, 110, 0.24);
+  background: rgba(15, 118, 110, 0.08);
+  color: #0f766e;
+  font-size: 0.82rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.post-views-badge__icon {
+  flex-shrink: 0;
+}
+
+.post-detail__engagement-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--color-border);
+}
+
 .whatsapp-share-btn {
   display: inline-flex;
   align-items: center;
@@ -1687,6 +1794,25 @@ textarea:focus-visible {
   gap: 0.9rem;
   font-size: 0.82rem;
   color: var(--color-text-muted);
+}
+
+.admin-item__stat {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-item__stat--views {
+  background: rgba(15, 118, 110, 0.1);
+  color: #0f766e;
+}
+
+.admin-item__stat--likes {
+  background: rgba(24, 119, 242, 0.1);
+  color: #1877f2;
 }
 
 .admin-item--draggable {

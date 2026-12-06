@@ -503,6 +503,8 @@ export default function PostsAdminPanel({
               const publishedAt = post.publishedAt ?? post.published_at ?? '';
               const eventDate = post.eventDate ?? post.event_date ?? '';
               const mediaCount = Array.isArray(post.mediaLinks) ? post.mediaLinks.length : 0;
+              const viewCount = Math.max(0, Number(post.viewCount ?? post.view_count ?? 0) || 0);
+              const likeCount = Math.max(0, Number(post.likeCount ?? post.like_count ?? 0) || 0);
               const isDraggable = !isBusy && posts.length > 1;
               const isDragging = draggedPostId !== null && String(draggedPostId) === String(post.id);
               const isDragOver =
@@ -558,6 +560,12 @@ export default function PostsAdminPanel({
                         {publishedAt && <span>النشر: {formatArabicDate(publishedAt)}</span>}
                         {eventDate && <span>موعد الفعالية: {formatArabicDate(eventDate)}</span>}
                         <span>روابط الوسائط: {mediaCount}</span>
+                        <span className="admin-item__stat admin-item__stat--views">
+                          المشاهدات: {viewCount}
+                        </span>
+                        <span className="admin-item__stat admin-item__stat--likes">
+                          الإعجابات: {likeCount}
+                        </span>
                       </div>
                     </div>
                   </div>

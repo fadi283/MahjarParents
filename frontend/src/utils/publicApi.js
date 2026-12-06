@@ -75,6 +75,13 @@ export function writeCachedPublicSnapshot(
   if (!Array.isArray(committee) || !Array.isArray(posts) || forms === null) {
     return false;
   }
+  const sanitizedPosts = posts.map((post) => {
+    if (!post || typeof post !== 'object' || Array.isArray(post)) {
+      return post;
+    }
+    const { viewCount: _vc, view_count: _vs, ...publicPost } = post;
+    return publicPost;
+  });
   try {
     storage.setItem(
       buildPublicCacheStorageKey(apiBaseUrl),
@@ -82,7 +89,7 @@ export function writeCachedPublicSnapshot(
         version: 1,
         savedAt: typeof now === 'number' ? now : Date.now(),
         committee,
-        posts,
+        posts: sanitizedPosts,
         forms,
       })
     );

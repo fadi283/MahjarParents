@@ -282,5 +282,32 @@
     "title": "[TASK] Task 4.6.1: Default Local Dev Auto-Reload & Windows .venv Pytest Discovery",
     "labels": ["type:task", "priority:p2", "status:in-progress", "area:backend", "area:ci-cd"],
     "body": "### Task Description\nAdd `resolve_dev_server_options` to `backend/app.py` so `python backend/app.py` enables `debug=True` and `use_reloader=True` by default in non-production environments (respecting `MAHJAR_DEBUG`, `MAHJAR_USE_RELOADER`, and production guardrails), and update `scripts/run-backend-tests.sh` (keeping LF line endings) to detect `.venv/Scripts/pytest.exe` and `venv/Scripts/pytest.exe` automatically.\n\n### Definition of Done\n- [ ] Failing TDD unit tests in `backend/tests/unit/test_dev_workflow_unit.py` written first (Red)\n- [ ] `backend/app.py` and `scripts/run-backend-tests.sh` updated cleanly (Green)\n- [ ] `npm run test:smoke` succeeds from Windows without activating `.venv`"
+  },
+  {
+    "key": "story-4.7",
+    "type": "story",
+    "parent": "epic-4",
+    "state": "open",
+    "title": "[STORY] Story 4.7: Announcement Post Likes & Admin-Only View Counts",
+    "labels": ["type:story", "priority:p1", "status:in-progress", "area:frontend", "area:backend"],
+    "body": "### User Story\nAs a parent browsing announcements without logging in, I want to like or unlike any announcement post like on Facebook; and as a committee admin, I want to view the view count of each announcement exclusively without exposing view counts to public visitors.\n\n### Acceptance Criteria\n- [ ] Public visitors can like and unlike any announcement post without logging in, with per-visitor deduplication and persistence across JSON, SQLite WAL, and Neon PostgreSQL stores.\n- [ ] Public `GET /api/posts`, `GET /api/posts/<id>`, `GET /api/posts/likes`, `POST /api/posts/<id>/like`, and `POST /api/posts/<id>/view` expose `likeCount` (`like_count`) while strictly omitting `viewCount` (`view_count`).\n- [ ] Viewing an announcement increments its view count on the backend without invalidating the hot public feed cache.\n- [ ] Only authenticated admins receive and see `viewCount` (`view_count`) via `/api/admin/posts`, in the Admin CMS posts panel, and on the announcements page when signed in as admin.\n- [ ] All interactive buttons follow Arabic RTL (`dir=\"rtl\"`), `>= 44x44px` touch targets, and free-tier performance/security guardrails."
+  },
+  {
+    "key": "task-4.7.1",
+    "type": "task",
+    "parent": "story-4.7",
+    "state": "open",
+    "title": "[TASK] Task 4.7.1: Backend Post Likes, View Counter Storage & API Endpoints",
+    "labels": ["type:task", "priority:p1", "status:in-progress", "area:backend", "area:security"],
+    "body": "### Task Description\nAdd `like_count`, `view_count`, and `post_likes (post_id, visitor_id)` persistence with idempotent migrations across JSON, SQLite WAL, and PostgreSQL stores in `backend/cms_store.py`. Expose `GET /api/posts/likes`, `POST /api/posts/<id>/like`, and `POST /api/posts/<id>/view` in `backend/app.py` with rate limiting in `backend/platform_security.py`. Include `likeCount` on public post payloads while restricting `viewCount` strictly to authenticated `/api/admin/posts` responses.\n\n### Definition of Done\n- [ ] Failing TDD unit and integration tests written first covering all stores, like/unlike toggling, rate limiting, and admin-only view count isolation (Red)\n- [ ] `backend/cms_store.py`, `backend/app.py`, and `backend/platform_security.py` implemented cleanly (Green)\n- [ ] Targeted backend tests pass (`unit`, `integration`, `security`)"
+  },
+  {
+    "key": "task-4.7.2",
+    "type": "task",
+    "parent": "story-4.7",
+    "state": "open",
+    "title": "[TASK] Task 4.7.2: Frontend Facebook-Style Like Toggle & Admin-Only View Counts UI",
+    "labels": ["type:task", "priority:p1", "status:in-progress", "area:frontend"],
+    "body": "### Task Description\nCreate `frontend/src/utils/postEngagement.js` for anonymous visitor IDs, local liked-post state, per-session view tracking, and backend sync. Add a Facebook-style RTL Like/Unlike button (`>= 44x44px`) to `AnnouncementCard.jsx` and `PostDetailView.jsx`, strip `viewCount` from public `localStorage` snapshots in `publicApi.js`, and render view counts exclusively for authenticated admins in `PostsAdminPanel.jsx` and (when signed in as admin) on announcements.\n\n### Definition of Done\n- [ ] Failing TDD frontend tests written first covering like/unlike toggle, optimistic sync, session view deduplication, and strict hiding of view counts from non-admin visitors (Red)\n- [ ] `postEngagement.js`, `AnnouncementCard.jsx`, `PostDetailView.jsx`, `AnnouncementsFeed.jsx`, `PostsAdminPanel.jsx`, `AdminDashboard.jsx`, `App.jsx`, `publicApi.js`, and `styles.css` updated cleanly (Green)\n- [ ] `npm run test:frontend:fast` and `npm --prefix frontend run build` + `build:verify` pass"
   }
 ]

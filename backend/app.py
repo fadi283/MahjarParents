@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import secrets
 import sys
 import threading
@@ -103,6 +104,8 @@ _FORM_TYPE_PRIORITY = {
 }
 POST_SUMMARY_MAX_LENGTH = 280
 MAX_POSTS_LIMIT = 100
+SAFE_VISITOR_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+ALLOWED_POST_LIKE_ACTIONS = ("toggle", "like", "unlike")
 ALLOWED_POST_CATEGORIES = (
     "general",
     "upcoming_event",
@@ -517,7 +520,11 @@ def _truncate_summary(text: str, max_length: int = POST_SUMMARY_MAX_LENGTH) -> s
 
 
 def _normalize_post_record(
-    raw: dict, *, idx: int = 0, truncate_summary: bool = True
+    raw: dict,
+    *,
+    idx: int = 0,
+    truncate_summary: bool = True,
+    include_admin_metrics: bool = False,
 ) -> tuple[tuple, dict]:
     """Normalize a single post record and compute its deterministic sort key."""
     post_id = raw.get("id", idx + 1)
@@ -570,6 +577,12 @@ def _normalize_post_record(
     else:
         display_order = None
 
+    raw_likes = raw.get("likeCount", raw.get("like_count", 0))
+    try:
+        like_count = max(0, int(raw_likes or 0))
+    except (TypeError, ValueError):
+        like_count = 0
+
     timestamp = _parse_iso_timestamp(published_at)
     numeric_id = int(post_id) if str(post_id).isdigit() else idx + 1
 
@@ -593,15 +606,32 @@ def _normalize_post_record(
         "image_url": image_url,
         "displayOrder": display_order,
         "display_order": display_order,
+        "likeCount": like_count,
+        "like_count": like_count,
         "mediaLinks": media_links,
     }
+    if include_admin_metrics:
+        raw_views = raw.get("viewCount", raw.get("view_count", 0))
+        try:
+            view_count = max(0, int(raw_views or 0))
+        except (TypeError, ValueError):
+            view_count = 0
+        formatted["viewCount"] = view_count
+        formatted["view_count"] = view_count
     return sort_key, formatted
 
 
-def _normalize_and_order_posts(records, *, truncate_summary: bool = True):
+def _normalize_and_order_posts(
+    records, *, truncate_summary: bool = True, include_admin_metrics: bool = False
+):
     """Normalize post fields into ordered objects (newest first or explicit displayOrder)."""
     normalized_items = [
-        _normalize_post_record(raw, idx=idx, truncate_summary=truncate_summary)
+        _normalize_post_record(
+            raw,
+            idx=idx,
+            truncate_summary=truncate_summary,
+            include_admin_metrics=include_admin_metrics,
+        )
         for idx, raw in enumerate(records)
     ]
     normalized_items.sort(key=lambda pair: pair[0])
@@ -677,13 +707,46 @@ def _format_committee_record(record: dict) -> dict:
 
 
 def _format_admin_post_record(record: dict) -> dict:
-    """Format an admin post record with full untruncated multi-line summary and content."""
-    return _normalize_post_record(record, truncate_summary=False)[1]
+    """Format an admin post record with full untruncated multi-line summary, content, and view counts."""
+    return _normalize_post_record(
+        record, truncate_summary=False, include_admin_metrics=True
+    )[1]
 
 
 def _normalize_and_order_admin_posts(records) -> list[dict]:
-    """Normalize and order admin post records without truncating or flattening summary text."""
-    return _normalize_and_order_posts(records, truncate_summary=False)
+    """Normalize and order admin post records including admin-only view metrics."""
+    return _normalize_and_order_posts(
+        records, truncate_summary=False, include_admin_metrics=True
+    )
+
+
+def _validate_visitor_id(raw_value, *, required: bool = True) -> str | None:
+    """Validate an anonymous visitor identifier used to deduplicate post likes."""
+    if raw_value is None or raw_value == "":
+        if required:
+            raise CMSValidationError(
+                "Field 'visitorId' is required.",
+                status_code=400,
+                code="INVALID_VISITOR_ID",
+                field="visitorId",
+            )
+        return None
+    if not isinstance(raw_value, str):
+        raise CMSValidationError(
+            "Field 'visitorId' must be a valid string.",
+            status_code=400,
+            code="INVALID_VISITOR_ID",
+            field="visitorId",
+        )
+    cleaned = raw_value.strip()
+    if not SAFE_VISITOR_ID_RE.match(cleaned):
+        raise CMSValidationError(
+            "Field 'visitorId' must be 8-64 URL-safe alphanumeric, underscore, or hyphen characters.",
+            status_code=400,
+            code="INVALID_VISITOR_ID",
+            field="visitorId",
+        )
+    return cleaned
 
 
 def _format_post_record(record: dict) -> dict:
@@ -1457,6 +1520,12 @@ def create_app(test_config=None):
         "RATE_LIMIT_PUBLIC_WRITE_WINDOW_SECONDS": parse_int(
             _get_setting("MAHJAR_RATE_LIMIT_PUBLIC_WRITE_WINDOW_SECONDS"), 60, min_value=1
         ),
+        "RATE_LIMIT_ENGAGEMENT_REQUESTS": parse_int(
+            _get_setting("MAHJAR_RATE_LIMIT_ENGAGEMENT_REQUESTS"), 120, min_value=1
+        ),
+        "RATE_LIMIT_ENGAGEMENT_WINDOW_SECONDS": parse_int(
+            _get_setting("MAHJAR_RATE_LIMIT_ENGAGEMENT_WINDOW_SECONDS"), 60, min_value=1
+        ),
         "RATE_LIMIT_MAX_KEYS": parse_int(
             _get_setting("MAHJAR_RATE_LIMIT_MAX_KEYS"), 10000, min_value=1
         ),
@@ -1805,6 +1874,96 @@ def create_app(test_config=None):
             etag,
             POSTS_CACHE_TTL_SECONDS,
         )
+
+    @flask_app.route("/api/posts/likes", methods=["GET"])
+    def get_public_post_likes():
+        raw_visitor_id = (
+            request.args.get("visitorId")
+            if "visitorId" in request.args
+            else request.args.get("visitor_id")
+        )
+        visitor_id = _validate_visitor_id(raw_visitor_id, required=False)
+        summary = _get_store().get_post_likes_summary(visitor_id=visitor_id)
+        resp = jsonify({
+            "likes": summary["likes"],
+            "likedPostIds": summary["likedPostIds"],
+            "liked_post_ids": summary["likedPostIds"],
+        })
+        resp.headers["Cache-Control"] = "no-store"
+        return resp, 200
+
+    @flask_app.route("/api/posts/<int:post_id>/like", methods=["POST"])
+    def toggle_public_post_like(post_id: int):
+        payload = _require_json_object()
+        raw_visitor_id = (
+            payload.get("visitorId")
+            if "visitorId" in payload
+            else payload.get("visitor_id")
+        )
+        visitor_id = _validate_visitor_id(raw_visitor_id, required=True)
+
+        if "action" in payload and payload.get("action") is not None:
+            raw_action = payload.get("action")
+            action = raw_action.strip().lower() if isinstance(raw_action, str) else ""
+            if action not in ALLOWED_POST_LIKE_ACTIONS:
+                raise CMSValidationError(
+                    "Field 'action' must be one of: toggle, like, unlike.",
+                    status_code=400,
+                    code="INVALID_LIKE_ACTION",
+                    field="action",
+                )
+        elif "liked" in payload:
+            raw_liked = payload.get("liked")
+            if not isinstance(raw_liked, bool):
+                raise CMSValidationError(
+                    "Field 'liked' must be a boolean.",
+                    status_code=400,
+                    code="INVALID_LIKE_ACTION",
+                    field="liked",
+                )
+            action = "like" if raw_liked else "unlike"
+        else:
+            action = "toggle"
+
+        result = _get_store().set_post_like(post_id, visitor_id, action=action)
+        if result is None:
+            return (
+                jsonify({
+                    "error": f"Post {post_id} not found.",
+                    "code": "NOT_FOUND",
+                }),
+                404,
+            )
+        clear_posts_cache()
+        resp = jsonify({
+            "postId": result["postId"],
+            "post_id": result["postId"],
+            "liked": result["liked"],
+            "likeCount": result["likeCount"],
+            "like_count": result["likeCount"],
+        })
+        resp.headers["Cache-Control"] = "no-store"
+        return resp, 200
+
+    @flask_app.route("/api/posts/<int:post_id>/view", methods=["POST"])
+    def record_public_post_view(post_id: int):
+        new_count = _get_store().increment_post_view(post_id)
+        if new_count is None:
+            return (
+                jsonify({
+                    "error": f"Post {post_id} not found.",
+                    "code": "NOT_FOUND",
+                }),
+                404,
+            )
+        # Do not return viewCount on public endpoints and do not invalidate _posts_cache.
+        resp = jsonify({
+            "postId": post_id,
+            "post_id": post_id,
+            "recorded": True,
+        })
+        resp.headers["Cache-Control"] = "no-store"
+        return resp, 200
 
     @flask_app.route("/api/forms", methods=["GET"])
     def get_public_forms():
