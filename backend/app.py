@@ -2701,8 +2701,52 @@ def create_app(test_config=None):
 app = create_app()
 
 
+def resolve_dev_server_options(
+    environ: dict[str, str] | None = None,
+    dotenv_values: dict[str, str] | None = None,
+) -> dict[str, object]:
+    """Resolve local Flask dev server bind/reload options with production guardrails."""
+    env_map = os.environ if environ is None else environ
+    dotenv_map = _load_dotenv_defaults() if dotenv_values is None else dotenv_values
+
+    def _get_setting(key: str, default: str = "") -> str:
+        if key in env_map:
+            return env_map[key]
+        return dotenv_map.get(key, default)
+
+    raw_env = (
+        _get_setting("MAHJAR_ENV") or _get_setting("FLASK_ENV") or "development"
+    ).strip().lower()
+    is_production = raw_env in ("production", "prod")
+
+    if is_production:
+        debug_mode = False
+        use_reloader = False
+    else:
+        raw_debug = _get_setting("MAHJAR_DEBUG")
+        debug_mode = True if not raw_debug.strip() else parse_bool(raw_debug, default=True)
+        raw_reloader = _get_setting("MAHJAR_USE_RELOADER")
+        use_reloader = (
+            debug_mode
+            if not raw_reloader.strip()
+            else parse_bool(raw_reloader, default=debug_mode)
+        )
+
+    bind_host = (_get_setting("HOST", "127.0.0.1") or "127.0.0.1").strip()
+    bind_port = parse_int(_get_setting("PORT"), 5000, min_value=1)
+    return {
+        "debug": debug_mode,
+        "use_reloader": use_reloader,
+        "host": bind_host,
+        "port": bind_port,
+    }
+
+
 if __name__ == "__main__":
-    debug_mode = parse_bool(os.environ.get("MAHJAR_DEBUG"), default=False)
-    bind_host = os.environ.get("HOST", "127.0.0.1")
-    bind_port = parse_int(os.environ.get("PORT"), 5000, min_value=1)
-    app.run(debug=debug_mode, host=bind_host, port=bind_port)
+    server_opts = resolve_dev_server_options()
+    app.run(
+        debug=bool(server_opts["debug"]),
+        use_reloader=bool(server_opts["use_reloader"]),
+        host=str(server_opts["host"]),
+        port=int(server_opts["port"]),
+    )

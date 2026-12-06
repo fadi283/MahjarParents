@@ -19,76 +19,187 @@ jobs:
       pull-requests: write
       issues: write
     steps:
-      - name: Verify linked issue and auto-label changed areas
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Auto-describe PR, apply labels, report In-Review targets, and verify linked issue
         uses: actions/github-script@v7
         with:
           script: |
+            const fs = require("fs");
+            const path = require("path");
+            const prAuto = require(path.resolve(".github/scripts/pr-automation.js"));
+
             const pr = context.payload.pull_request;
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
             const existingLabels = new Set((pr.labels || []).map((l) => l.name));
+            const definedLabels = prAuto.loadDefinedLabels(process.cwd());
 
             const files = await github.paginate(github.rest.pulls.listFiles, {
-              owner: context.repo.owner,
-              repo: context.repo.repo,
+              owner,
+              repo,
               pull_number: pr.number,
               per_page: 100,
             });
+            const changedFiles = files.map((f) => f.filename).filter(Boolean);
 
-            const areaLabels = new Set();
-            for (const file of files) {
-              const p = file.filename;
-              if (/^(backend\/|pytest\.ini$|Dockerfile$|Procfile$|render\.yaml$)/.test(p)) {
-                areaLabels.add("area:backend");
-              }
-              if (/^(frontend\/|api\/|vercel\.json$|netlify\.toml$)/.test(p)) {
-                areaLabels.add("area:frontend");
-              }
-              if (
-                /^backend\/.*security/.test(p) ||
-                p === "frontend/src/utils/adminValidation.js" ||
-                /^backend\/tests\/.*\/test_.*security/.test(p)
-              ) {
-                areaLabels.add("area:security");
-              }
-              if (
-                p === "backend/load_benchmark.py" ||
-                /^backend\/tests\/performance\//.test(p) ||
-                p === "backend/gunicorn.conf.py"
-              ) {
-                areaLabels.add("area:performance");
-              }
-              if (/^(\.github\/|\.githooks\/|scripts\/)/.test(p)) {
-                areaLabels.add("area:ci-cd");
-              }
-              if (/^(docs\/|.*\.md$)/.test(p)) {
-                areaLabels.add("area:docs");
+            let commitSubjects = [];
+            try {
+              const commits = await github.paginate(github.rest.pulls.listCommits, {
+                owner,
+                repo,
+                pull_number: pr.number,
+                per_page: 100,
+              });
+              commitSubjects = commits
+                .map((c) => (c?.commit?.message || "").split(/\r?\n/)[0].trim())
+                .filter(Boolean);
+            } catch (err) {
+              core.warning(`Could not list PR commits: ${err.message}`);
+            }
+
+            let openIssues = [];
+            try {
+              const rawOpenIssues = await github.paginate(github.rest.issues.listForRepo, {
+                owner,
+                repo,
+                state: "open",
+                per_page: 100,
+              });
+              openIssues = rawOpenIssues.filter((item) => !item.pull_request);
+            } catch (err) {
+              core.warning(`Could not list open issues: ${err.message}`);
+            }
+
+            const rawBody = pr.body || "";
+            const strippedBody = prAuto.stripAutoPrSection(rawBody);
+            const branchName = pr.head?.ref || "";
+            const candidateIssueNumbers = new Set(
+              prAuto.extractIssueNumbers({
+                texts: [strippedBody, pr.title || "", ...commitSubjects],
+                branchName,
+                prNumber: pr.number,
+                owner,
+                repo,
+              })
+            );
+
+            let seedItems = [];
+            const seedPath = path.resolve("docs/backlog-seed.json");
+            if (fs.existsSync(seedPath)) {
+              try {
+                const parsed = JSON.parse(fs.readFileSync(seedPath, "utf8"));
+                if (Array.isArray(parsed)) seedItems = parsed;
+              } catch (err) {
+                core.warning(`Could not parse docs/backlog-seed.json: ${err.message}`);
               }
             }
 
-            const missingAreaLabels = [...areaLabels].filter(
-              (label) => !existingLabels.has(label)
+            const seedFileDiff = files.find((f) => f.filename === "docs/backlog-seed.json");
+            const patchKeys = seedFileDiff?.patch
+              ? prAuto.extractBacklogKeysFromPatch(seedFileDiff.patch)
+              : [];
+            const textKeys = prAuto.extractBacklogKeysFromTexts([
+              strippedBody,
+              pr.title || "",
+              branchName,
+              ...commitSubjects,
+            ]);
+            const allBacklogKeys = [...new Set([...patchKeys, ...textKeys])];
+            const backlogTasks = seedItems.filter((item) =>
+              allBacklogKeys.includes(String(item?.key || "").toLowerCase())
             );
-            if (missingAreaLabels.length > 0) {
+
+            const { matchedIssues, pendingBacklogTasks } = prAuto.matchBacklogTasksToIssues(
+              backlogTasks,
+              openIssues
+            );
+            for (const matched of matchedIssues) {
+              if (matched?.number && matched.number !== pr.number) {
+                candidateIssueNumbers.add(matched.number);
+              }
+            }
+
+            const linkedIssues = [];
+            for (const issueNumber of [...candidateIssueNumbers].sort((a, b) => a - b)) {
+              try {
+                const { data: issue } = await github.rest.issues.get({
+                  owner,
+                  repo,
+                  issue_number: issueNumber,
+                });
+                if (!issue.pull_request) {
+                  linkedIssues.push(issue);
+                }
+              } catch (err) {
+                if (err.status !== 404) {
+                  core.warning(`Could not inspect issue #${issueNumber}: ${err.message}`);
+                }
+              }
+            }
+
+            const areaLabels = prAuto.inferAreaLabels(changedFiles);
+            const inferred = prAuto.inferTypeAndPriorityLabels({
+              linkedIssues,
+              backlogTasks,
+              branchName,
+              prTitle: pr.title || "",
+              commitMessages: commitSubjects,
+              areaLabels,
+              existingLabels: [...existingLabels],
+              definedLabels,
+            });
+
+            if (inferred.missingLabels.length > 0) {
               try {
                 await github.rest.issues.addLabels({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
+                  owner,
+                  repo,
                   issue_number: pr.number,
-                  labels: missingAreaLabels,
+                  labels: inferred.missingLabels,
                 });
-                core.info(`Added PR area labels: ${missingAreaLabels.join(", ")}`);
+                core.info(`Added PR labels: ${inferred.missingLabels.join(", ")}`);
               } catch (err) {
                 core.warning(`Could not apply PR labels (for example on fork PRs): ${err.message}`);
               }
             }
 
+            const appliedLabels = [...new Set([...existingLabels, ...inferred.allLabels])];
             const hasExemptLabel = existingLabels.has("no-issue");
+            const autoSection = prAuto.buildAutoPrSection({
+              prTitle: pr.title || "",
+              branchName,
+              linkedIssues,
+              pendingBacklogTasks,
+              appliedLabels,
+              commitSubjects,
+              changedFiles,
+              hasNoIssueLabel: hasExemptLabel,
+            });
+            const merged = prAuto.mergeAutoPrSection(rawBody, autoSection, linkedIssues);
+
+            if (merged.changed) {
+              try {
+                await github.rest.pulls.update({
+                  owner,
+                  repo,
+                  pull_number: pr.number,
+                  body: merged.body,
+                });
+                core.info(`Updated PR #${pr.number} with automated task description and In-Review targets.`);
+              } catch (err) {
+                core.warning(`Could not update PR description (for example on fork PRs): ${err.message}`);
+              }
+            }
+
             const linkPattern =
               /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)\s*:?\s*(?:#\d+|https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/issues\/\d+)/i;
-            const hasLinkedIssue = linkPattern.test(pr.body || "");
+            const hasLinkedIssue = linkPattern.test(merged.body || "");
 
             if (!hasExemptLabel && !hasLinkedIssue) {
               core.setFailed(
-                "PR must reference a GitHub Issue (for example, `Closes #12`) in the PR description, or carry the `no-issue` label for trivial chores."
+                "PR must reference a GitHub Issue (for example, `Refs #12`) in the PR description, or carry the `no-issue` label for trivial chores."
               );
             }
 
