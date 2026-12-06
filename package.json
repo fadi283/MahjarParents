@@ -1,6 +1,7 @@
 {
   "scripts": {
     "hooks:install": "git config core.hooksPath .githooks",
+    "pr:describe": "node .github/scripts/pr-automation.js",
     "test:smoke": "bash scripts/run-backend-tests.sh -m smoke -q",
     "test:unit": "bash scripts/run-backend-tests.sh -m unit -q",
     "test:integration": "bash scripts/run-backend-tests.sh -m 'integration and not performance and not slow' -q",

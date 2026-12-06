@@ -52,3 +52,13 @@ class TestLoadBenchmarkEngine:
         assert failed["passed"] is False
         assert len(failed["failures"]) == 4
 
+    def test_get_peak_rss_mb_is_cross_platform(self):
+        import sys
+        import load_benchmark
+
+        peak_mb = load_benchmark._get_peak_rss_mb()
+        assert isinstance(peak_mb, float)
+        assert peak_mb >= 0.0
+        if sys.platform.startswith(("linux", "darwin", "win32")):
+            assert peak_mb > 0.0
+

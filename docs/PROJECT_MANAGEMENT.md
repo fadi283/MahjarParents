@@ -40,8 +40,9 @@ Three workflows integrate issue tracking with `.github/workflows/ci-cd.yml`:
    - Idempotently creates missing labels and updates colors/descriptions without deleting existing labels.
 2. **Project & PR Governance (`project-governance.yml`)**
    - **PR Governance (`PR Governance`):**
-     - Requires every Pull Request to reference an issue in its body (e.g., `Closes #12`, `Fixes #12`, `Refs #12`) or carry the `no-issue` label for trivial chores.
-     - Automatically applies `area:*` labels based on changed file paths (`backend/`, `frontend/`, security files, performance benchmarks, `.github/`, `docs/`).
+     - Uses `.github/scripts/pr-automation.js` to automatically generate/update an idempotent task description block (`<!-- mahjar-auto-pr:start -->` ... `<!-- mahjar-auto-pr:end -->`), fill empty `Refs #` placeholders when issues are matched from the branch/commits/`docs/backlog-seed.json`, and list **Tasks Moving to `In Review` on Merge** explicitly in the PR body (preview locally anytime with `npm run pr:describe`).
+     - Automatically applies `type:*` (`type:task`, `type:bug`, `type:story`, `type:epic`), `priority:*` (`priority:p0`–`p3`), and `area:*` labels based on linked issues, `docs/backlog-seed.json`, branch/commit context, and changed file paths (`backend/`, `frontend/`, security files, performance benchmarks, `.github/`, `docs/`).
+     - Requires every Pull Request to reference an issue in its body (e.g., `Refs #12`, `Closes #12`, `Fixes #12`) or carry the `no-issue` label for trivial chores.
    - **Issue Auto-Triage (`Issue Auto-Triage`):**
      - Reads the `Priority`/`Severity` and `Area`/`Affected Areas` selections from submitted Issue Forms and applies `priority:*` and `area:*` labels automatically.
    - **Project Board Auto-Add (`Add Item to GitHub Project`):**

@@ -1,6 +1,7 @@
 ## Linked Issue
 
 <!-- Link at least one GitHub Issue with `Refs #12` so merging moves it to `In Review` (keeps it open until manually closed to `Done`). -->
+<!-- Note: On PR open/update, `PR Governance` auto-populates the task summary, `type:*`/`priority:*`/`area:*` labels, and the `Tasks Moving to In Review on Merge` block (preview locally with `npm run pr:describe`). -->
 <!-- For trivial chores without an issue, add the `no-issue` label to this PR. -->
 Refs #
 

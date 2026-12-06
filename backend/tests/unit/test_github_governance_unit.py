@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 
 import pytest
@@ -42,6 +43,17 @@ TEMPLATE_EXPECTED_PREFIXES = {
     "task.yml": "[TASK]",
     "bug.yml": "[BUG]",
 }
+
+
+def _resolve_bash_executable() -> str:
+    """Resolve Git Bash on Windows (avoiding WSL System32\\bash.exe) or POSIX bash."""
+    if os.name == "nt":
+        git_bash = Path(r"C:\Program Files\Git\bin\bash.exe")
+        if git_bash.is_file():
+            return str(git_bash)
+        found = shutil.which("bash")
+        return found or "bash"
+    return "bash"
 
 
 def _extract_top_level_labels(template_text: str) -> list[str]:
@@ -230,9 +242,11 @@ class TestGitHubGovernanceSetup:
         assert pre_commit.is_file(), "Missing .githooks/pre-commit"
         assert pre_push.is_file(), "Missing .githooks/pre-push"
 
+        bash_exe = _resolve_bash_executable()
+
         for hook in (pre_commit, pre_push):
             syntax = subprocess.run(
-                ["bash", "-n", str(hook)],
+                [bash_exe, "-n", str(hook)],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -264,7 +278,7 @@ class TestGitHubGovernanceSetup:
         )
 
         push_res = subprocess.run(
-            ["bash", str(pre_push)],
+            [bash_exe, str(pre_push)],
             cwd=repo_dir,
             capture_output=True,
             text=True,
@@ -277,7 +291,7 @@ class TestGitHubGovernanceSetup:
         subprocess.run(["git", "add", "backend/dummy.py"], cwd=repo_dir, check=True)
         commit_env = {**os.environ, "MAHJAR_SKIP_TESTS": "1"}
         commit_res = subprocess.run(
-            ["bash", str(pre_commit)],
+            [bash_exe, str(pre_commit)],
             cwd=repo_dir,
             env=commit_env,
             capture_output=True,
@@ -285,3 +299,220 @@ class TestGitHubGovernanceSetup:
             check=False,
         )
         assert commit_res.returncode == 0, commit_res.stderr
+
+    def test_pr_automation_script_logic_labels_and_in_review_summary(self):
+        script_path = GITHUB_DIR / "scripts" / "pr-automation.js"
+        assert script_path.is_file(), "Missing .github/scripts/pr-automation.js"
+
+        syntax = subprocess.run(
+            ["node", "--check", str(script_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert syntax.returncode == 0, syntax.stderr
+
+        defined_labels = sorted(
+            {
+                item["name"]
+                for item in json.loads((GITHUB_DIR / "labels.json").read_text(encoding="utf-8"))
+            }
+        )
+
+        node_verify = f"""
+const assert = require("assert");
+const prAuto = require({json.dumps(str(script_path))});
+const definedLabels = new Set({json.dumps(defined_labels)});
+
+// 1. Area labels from changed file paths
+const areas = prAuto.inferAreaLabels([
+  "backend/app.py",
+  "frontend/src/App.jsx",
+  "backend/platform_security.py",
+  "backend/load_benchmark.py",
+  ".github/workflows/project-governance.yml",
+  "docs/PROJECT_MANAGEMENT.md",
+]);
+for (const expected of [
+  "area:backend",
+  "area:frontend",
+  "area:security",
+  "area:performance",
+  "area:ci-cd",
+  "area:docs",
+]) {{
+  assert(areas.includes(expected), "Missing area label: " + expected);
+}}
+
+// 2. Issue extraction ignores PR number, dotted versions, and previous auto-PR blocks
+const prevBody = [
+  "Manual summary",
+  prAuto.AUTO_PR_START,
+  "Refs #999",
+  prAuto.AUTO_PR_END,
+].join("\\n");
+const stripped = prAuto.stripAutoPrSection(prevBody);
+assert(!stripped.includes("999"), "stripAutoPrSection must remove auto-generated block");
+
+const extracted = prAuto.extractIssueNumbers({{
+  texts: [
+    stripped,
+    "feat(forms): Refs #24 and Closes #27 and https://github.com/fadi283/MahjarParents/issues/32",
+    "Task 4.6.1 and PR #40",
+  ],
+  branchName: "feat/24-draft-status",
+  prNumber: 40,
+  owner: "fadi283",
+  repo: "MahjarParents",
+}});
+assert.deepStrictEqual(extracted.sort((a, b) => a - b), [24, 27, 32]);
+
+// 3. Backlog key extraction from patch & texts + matching against open issues
+const patchText = [
+  "@@ -250,0 +251,9 @@",
+  '+    "key": "task-4.6.1",',
+  '+    "key": "task-4.5.3",',
+].join("\\n");
+const patchKeys = prAuto.extractBacklogKeysFromPatch(patchText);
+assert.deepStrictEqual(patchKeys, ["task-4.6.1", "task-4.5.3"]);
+
+const backlogTasks = [
+  {{
+    key: "task-4.5.1",
+    title: "[TASK] Task 4.5.1: Move Linked Issues to In Review Automatically After PR Merge",
+    labels: ["type:task", "priority:p2", "area:ci-cd"],
+    body: "### Task Description\\nMove linked issues automatically to In Review after merge.",
+  }},
+  {{
+    key: "task-4.6.1",
+    title: "[TASK] Task 4.6.1: Default Local Dev Auto-Reload & Windows .venv Pytest Discovery",
+    labels: ["type:task", "priority:p2", "area:backend", "area:ci-cd"],
+    body: "### Task Description\\nEnable local Flask auto-reload and Windows pytest discovery.",
+  }},
+];
+const openIssues = [
+  {{
+    number: 51,
+    title: "[TASK] Task 4.5.1: Move Linked Issues to In Review Automatically After PR Merge",
+    body: "<!-- mahjar-backlog-key: task-4.5.1 -->\\nBody",
+    labels: [{{ name: "type:task" }}, {{ name: "priority:p2" }}, {{ name: "status:in-progress" }}],
+  }},
+];
+const matched = prAuto.matchBacklogTasksToIssues(backlogTasks, openIssues);
+assert.strictEqual(matched.matchedIssues.length, 1);
+assert.strictEqual(matched.matchedIssues[0].number, 51);
+assert.strictEqual(matched.pendingBacklogTasks.length, 1);
+assert.strictEqual(matched.pendingBacklogTasks[0].key, "task-4.6.1");
+
+// 4. Type and priority inference + strict .github/labels.json compliance
+const fixLabels = prAuto.inferTypeAndPriorityLabels({{
+  linkedIssues: [],
+  backlogTasks: [],
+  branchName: "fix/login-rate-limit",
+  prTitle: "fix: tighten login rate limit",
+  commitMessages: ["fix: tighten login rate limit"],
+  areaLabels: ["area:backend", "area:security"],
+  existingLabels: [],
+}});
+assert.strictEqual(fixLabels.typeLabel, "type:bug");
+assert.strictEqual(fixLabels.priorityLabel, "priority:p1");
+for (const lbl of fixLabels.allLabels) {{
+  assert(definedLabels.has(lbl), "Undefined label emitted: " + lbl);
+}}
+
+const choreLabels = prAuto.inferTypeAndPriorityLabels({{
+  linkedIssues: [],
+  backlogTasks: [],
+  branchName: "chore/windows-dev-autoreload-and-pytest",
+  prTitle: "chore: windows dev autoreload",
+  commitMessages: ["chore: setup windows dev"],
+  areaLabels: ["area:backend", "area:ci-cd"],
+  existingLabels: [],
+}});
+assert.strictEqual(choreLabels.typeLabel, "type:task");
+assert.strictEqual(choreLabels.priorityLabel, "priority:p2");
+for (const lbl of choreLabels.allLabels) {{
+  assert(definedLabels.has(lbl), "Undefined label emitted: " + lbl);
+}}
+
+const inheritedLabels = prAuto.inferTypeAndPriorityLabels({{
+  linkedIssues: openIssues,
+  backlogTasks: matched.pendingBacklogTasks,
+  branchName: "feat/anything",
+  prTitle: "Implement task 4.5.1",
+  commitMessages: [],
+  areaLabels: ["area:ci-cd"],
+  existingLabels: ["area:ci-cd"],
+}});
+assert.strictEqual(inheritedLabels.typeLabel, "type:task");
+assert.strictEqual(inheritedLabels.priorityLabel, "priority:p2");
+assert(!inheritedLabels.missingLabels.includes("area:ci-cd"));
+
+// 5. Auto PR section generation + template Refs # filling + idempotent merge
+const autoSection = prAuto.buildAutoPrSection({{
+  prTitle: "chore: windows dev experience and PR automation",
+  branchName: "chore/windows-dev-autoreload-and-pytest",
+  linkedIssues: openIssues,
+  pendingBacklogTasks: matched.pendingBacklogTasks,
+  appliedLabels: inheritedLabels.allLabels,
+  commitSubjects: ["chore: enable autoreload", "feat: add PR automation"],
+  changedFiles: ["backend/app.py", ".github/scripts/pr-automation.js"],
+  hasNoIssueLabel: false,
+}});
+assert(autoSection.includes(prAuto.AUTO_PR_START));
+assert(autoSection.includes(prAuto.AUTO_PR_END));
+assert(autoSection.includes("In Review"));
+assert(autoSection.includes("#51"));
+assert(autoSection.includes("task-4.6.1"));
+assert(autoSection.includes("Refs #51"));
+
+const templateBody = "## Linked Issue\\n\\nRefs #\\n\\n## Summary of Changes\\n\\n- My manual note\\n";
+const firstMerge = prAuto.mergeAutoPrSection(templateBody, autoSection, openIssues);
+assert.strictEqual(firstMerge.changed, true);
+assert(firstMerge.body.includes("Refs #51"));
+assert(!/^Refs #\\s*$/m.test(firstMerge.body));
+assert(firstMerge.body.includes("- My manual note"));
+
+const secondMerge = prAuto.mergeAutoPrSection(firstMerge.body, autoSection, openIssues);
+assert.strictEqual(secondMerge.changed, false);
+assert.strictEqual(secondMerge.body, firstMerge.body);
+console.log("NODE_PR_AUTO_OK");
+"""
+        res = subprocess.run(
+            ["node", "-e", node_verify],
+            cwd=str(PROJECT_ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert res.returncode == 0, f"STDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
+        assert "NODE_PR_AUTO_OK" in res.stdout
+
+    def test_pr_automation_cli_generates_local_summary(self):
+        script_path = GITHUB_DIR / "scripts" / "pr-automation.js"
+        assert script_path.is_file(), "Missing .github/scripts/pr-automation.js"
+
+        res = subprocess.run(
+            ["node", str(script_path), "--base", "main"],
+            cwd=str(PROJECT_ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        assert res.returncode == 0, res.stderr
+        assert "In Review" in res.stdout
+        assert "area:" in res.stdout
+        assert "type:" in res.stdout
+        assert "chore/windows-dev-autoreload-and-pytest" in res.stdout or "Branch:" in res.stdout
+
+    def test_project_governance_auto_populates_pr_description_and_labels(self):
+        gov_text = (WORKFLOWS_DIR / "project-governance.yml").read_text(encoding="utf-8")
+        assert "actions/checkout@" in gov_text
+        assert ".github/scripts/pr-automation.js" in gov_text
+        assert "github.rest.pulls.update" in gov_text
+        assert "inferTypeAndPriorityLabels" in gov_text
+        assert "buildAutoPrSection" in gov_text
+        assert "mergeAutoPrSection" in gov_text
+        assert "no-issue" in gov_text
+        assert "status:in-review" in gov_text
