@@ -5,6 +5,8 @@ import {
   sanitizeImageUrl,
 } from './mediaEmbeds.js';
 
+export const POST_CONTENT_MAX_LENGTH = 100000;
+
 export const ADMIN_POST_CATEGORY_OPTIONS = [
   { id: 'general', label: CATEGORY_LABELS.general },
   { id: 'upcoming_event', label: CATEGORY_LABELS.upcoming_event },
@@ -31,6 +33,7 @@ const DANGEROUS_BLOCK_RE =
   /<\s*(script|style|iframe|object|embed|svg)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi;
 const HTML_TAG_RE = /<\s*\/?[a-zA-Z!][^<>]*>/g;
 const UNCLOSED_TAG_RE = /<\s*\/?[a-zA-Z!][^\s<>]*/g;
+const MARKDOWN_BLOCKQUOTE_PREFIX_RE = /^\s*(>{1,6})(?:\s+|$)/;
 const DANGEROUS_SCHEME_RE = /(?:javascript|vbscript|data\s*:\s*text\/html)\s*:/gi;
 const UNSAFE_URL_CHARS_RE = /[\s\x00-\x1f\x7f<>"']/;
 const EMAIL_RE = /^[^@\s<>"']+@[^@\s<>"']+\.[^@\s<>"']+$/;
@@ -60,7 +63,10 @@ function hasTraversalSegments(pathname) {
 /**
  * Sanitize plain text against XSS/HTML/control-char injection matching backend cms_security.py.
  */
-export function sanitizeAdminText(value, { allowNewlines = false } = {}) {
+export function sanitizeAdminText(
+  value,
+  { allowNewlines = false, allowMarkdown = false } = {}
+) {
   if (typeof value !== 'string') return '';
 
   let normalized = value.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
@@ -79,7 +85,24 @@ export function sanitizeAdminText(value, { allowNewlines = false } = {}) {
 
   cleaned = cleaned.replace(UNCLOSED_TAG_RE, ' ');
   cleaned = cleaned.replace(DANGEROUS_SCHEME_RE, '');
-  cleaned = cleaned.replace(/[<>]/g, ' ');
+  cleaned = cleaned.replace(/</g, ' ');
+
+  if (allowNewlines && allowMarkdown) {
+    cleaned = cleaned
+      .split('\n')
+      .map((line) => {
+        const match = line.match(MARKDOWN_BLOCKQUOTE_PREFIX_RE);
+        if (match) {
+          const prefix = match[1];
+          const rest = line.slice(match[0].length).replace(/>/g, ' ');
+          return `${prefix} ${rest}`.trimEnd();
+        }
+        return line.replace(/>/g, ' ');
+      })
+      .join('\n');
+  } else {
+    cleaned = cleaned.replace(/>/g, ' ');
+  }
 
   if (allowNewlines) {
     return cleaned
@@ -323,7 +346,10 @@ export function validateCommitteeInput(input = {}) {
 export function validatePostInput(input = {}) {
   const errors = {};
   const title = sanitizeAdminText(input.title ?? '');
-  const summary = sanitizeAdminText(input.summary ?? '', { allowNewlines: true });
+  const summary = sanitizeAdminText(input.summary ?? '', {
+    allowNewlines: true,
+    allowMarkdown: true,
+  });
   const category = typeof input.category === 'string' ? input.category.trim() : 'general';
   const rawEventDate = typeof input.eventDate === 'string' ? input.eventDate.trim() : '';
   const rawImage = typeof input.imageUrl === 'string' ? input.imageUrl.trim() : '';
@@ -331,8 +357,8 @@ export function validatePostInput(input = {}) {
   if (title.length < 2 || title.length > 200) {
     errors.title = 'عنوان الإعلان مطلوب (2 إلى 200 حرف).';
   }
-  if (!summary || summary.length > 1000) {
-    errors.summary = 'نص الإعلان مطلوب ويجب ألا يتجاوز 1000 حرف.';
+  if (!summary || summary.length > POST_CONTENT_MAX_LENGTH) {
+    errors.summary = 'نص الإعلان مطلوب ويجب ألا يتجاوز 100,000 حرف.';
   }
   if (!ADMIN_POST_CATEGORY_OPTIONS.some((opt) => opt.id === category)) {
     errors.category = 'التصنيف المختار غير صالح.';

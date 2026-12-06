@@ -29,6 +29,7 @@ _DANGEROUS_BLOCK_RE = re.compile(
 )
 _HTML_TAG_RE = re.compile(r"<\s*/?[a-zA-Z!][^<>]*>")
 _UNCLOSED_TAG_RE = re.compile(r"<\s*/?[a-zA-Z!][^\s<>]*")
+_MARKDOWN_BLOCKQUOTE_PREFIX_RE = re.compile(r"^\s*(>{1,6})(?:\s+|$)")
 _DANGEROUS_SCHEME_RE = re.compile(
     r"(?:javascript|vbscript)\s*:|data\s*:\s*(?:text/html|image/svg\+xml|application/javascript)\b[^\s<>]*",
     re.IGNORECASE,
@@ -79,7 +80,7 @@ class AdminAuthError(ValueError):
         self.code = code
 
 
-def _strip_dangerous_markup(text: str) -> str:
+def _strip_dangerous_markup(text: str, *, allow_markdown: bool = False) -> str:
     """Iteratively unescape HTML entities and remove dangerous blocks, tags, and script URIs."""
     cleaned = text
     for _ in range(5):
@@ -92,8 +93,20 @@ def _strip_dangerous_markup(text: str) -> str:
 
     cleaned = _UNCLOSED_TAG_RE.sub(" ", cleaned)
     cleaned = _DANGEROUS_SCHEME_RE.sub("", cleaned)
-    cleaned = cleaned.replace("<", " ").replace(">", " ")
-    return cleaned
+    cleaned = cleaned.replace("<", " ")
+    if not allow_markdown:
+        return cleaned.replace(">", " ")
+
+    safe_lines: list[str] = []
+    for line in cleaned.split("\n"):
+        match = _MARKDOWN_BLOCKQUOTE_PREFIX_RE.match(line)
+        if match:
+            prefix = match.group(1)
+            rest = line[match.end() :].replace(">", " ")
+            safe_lines.append(f"{prefix} {rest}".rstrip())
+        else:
+            safe_lines.append(line.replace(">", " "))
+    return "\n".join(safe_lines)
 
 
 def sanitize_plain_text(
@@ -104,6 +117,7 @@ def sanitize_plain_text(
     min_length: int = 0,
     max_length: int = 500,
     allow_newlines: bool = False,
+    allow_markdown: bool = False,
 ) -> str:
     """Sanitize plain text against XSS/HTML/control-char injection and enforce bounds."""
     if value is None:
@@ -131,7 +145,9 @@ def sanitize_plain_text(
     else:
         normalized = _CONTROL_CHARS_ALL_RE.sub(" ", normalized)
 
-    stripped = _strip_dangerous_markup(normalized)
+    stripped = _strip_dangerous_markup(
+        normalized, allow_markdown=bool(allow_markdown and allow_newlines)
+    )
 
     if allow_newlines:
         lines = [" ".join(line.split()) for line in stripped.split("\n")]

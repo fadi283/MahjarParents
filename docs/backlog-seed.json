@@ -189,9 +189,9 @@
     "type": "task",
     "parent": "story-4.3",
     "state": "open",
-    "title": "[TASK] Task 4.3.3: Increase Announcement Max Character Limit to 10,000",
-    "labels": ["type:task", "priority:p1", "status:ready", "area:backend", "area:frontend"],
-    "body": "### Task Description\nIncrease the maximum allowed announcement body length from `1,000` to `10,000` characters across both backend validation (`backend/app.py` `sanitize_plain_text(..., max_length=10000, allow_newlines=True)`) and frontend validation (`frontend/src/utils/adminValidation.js` `validatePostInput`, updating the Arabic validation message accordingly). Preserve XSS sanitization, multi-line paragraph breaks (`\\n\\n`), and lightweight public feed summaries (`POST_SUMMARY_MAX_LENGTH = 280`). Optionally display an accessible RTL character counter (`x / 10000`) for `#post-summary` in `frontend/src/components/admin/PostsAdminPanel.jsx`.\n\n### Definition of Done\n- [ ] Failing TDD backend (`unit`/`integration`) and frontend (`Vitest`) tests written first covering `<= 10000` accepted and `> 10000` rejected (Red)\n- [ ] `backend/app.py`, `frontend/src/utils/adminValidation.js`, and `PostsAdminPanel.jsx` updated while preserving XSS safety and paragraph breaks\n- [ ] Targeted backend (`npm run test:unit`, `npm run test:security`) and frontend (`npm run test:frontend:fast`) tests pass (Green)"
+    "title": "[TASK] Task 4.3.3: Increase Announcement Max Character Limit to 100,000",
+    "labels": ["type:task", "priority:p1", "status:in-progress", "area:backend", "area:frontend"],
+    "body": "### Task Description\nIncrease the maximum allowed announcement body length from `1,000` to `100,000` characters across both backend validation (`backend/app.py` `POST_CONTENT_MAX_LENGTH = 100000`, raising `MAX_JSON_BODY_BYTES` default to `512 KiB` so 100k Arabic UTF-8 characters fit cleanly) and frontend validation (`frontend/src/utils/adminValidation.js` `validatePostInput`, updating the Arabic validation message accordingly). Preserve XSS sanitization, multi-line paragraph breaks (`\\n\\n`), lightweight public feed summaries (`POST_SUMMARY_MAX_LENGTH = 280`), and an accessible RTL character counter (`x / 100,000`) for `#post-summary` in `frontend/src/components/admin/PostsAdminPanel.jsx`.\n\n### Definition of Done\n- [ ] Failing TDD backend (`unit`/`integration`) and frontend tests written first covering `<= 100000` accepted and `> 100000` rejected (Red)\n- [ ] `backend/app.py`, `backend/platform_security.py`, `frontend/src/utils/adminValidation.js`, and `PostsAdminPanel.jsx` updated while preserving XSS safety and paragraph breaks\n- [ ] Targeted backend (`npm run test:unit`, `npm run test:security`) and frontend (`npm run test:frontend:fast`) tests pass (Green)"
   },
   {
     "key": "task-4.3.4",
@@ -201,6 +201,15 @@
     "title": "[TASK] Task 4.3.4: Truncated Announcement Preview in Admin List & Full Text in Editor",
     "labels": ["type:task", "priority:p1", "status:ready", "area:frontend"],
     "body": "### Task Description\nUpdate the published announcements list at the bottom of `frontend/src/components/admin/PostsAdminPanel.jsx` (`.admin-item__desc`) to display a concise truncated preview (with clean ellipsis `…` while preserving RTL readability and line breaks within the preview) instead of dumping the full multi-thousand-character post body into each list row. Ensure clicking «تعديل» (`handleStartEdit` -> `buildPostFormState`) continues loading the complete, untruncated multi-line text (`resolvePostFullText(post)`, preferring `post.content` over `post.summary`) into the `#post-summary` editor textarea.\n\n### Definition of Done\n- [ ] Failing TDD Vitest tests in `frontend/src/__tests__/components/AdminView.test.jsx` verifying long announcements show a shortened preview in the bottom admin list while clicking Edit loads the full untruncated text with paragraphs into the editor textarea (Red)\n- [ ] Short preview truncation helper and RTL mobile-first styling implemented in `PostsAdminPanel.jsx` and `frontend/src/styles.css`\n- [ ] `npm run test:frontend:fast` passes (Green)"
+  },
+  {
+    "key": "task-4.3.5",
+    "type": "task",
+    "parent": "story-4.3",
+    "state": "open",
+    "title": "[TASK] Task 4.3.5: Safe Markdown (MD) Support in Announcement Editor & Public Display",
+    "labels": ["type:task", "priority:p1", "status:in-progress", "area:frontend", "area:backend", "area:security"],
+    "body": "### Task Description\nAllow committee admins to write Markdown formatting (`#` headings, `**bold**`, `*italic*`, `~~strike~~`, bullet/numbered lists, `>` blockquotes, `[label](https://...)` links, inline/fenced code, horizontal rules, and simple tables) in the announcement editor (`#post-summary`) with an optional live preview toggle, preserve safe Markdown markers across backend/frontend sanitizers (`allow_markdown=True`) while stripping all HTML tags and `javascript:` URIs, and render Markdown cleanly as safe React elements (never `dangerouslySetInnerHTML`) in `AnnouncementCard.jsx` and `PostDetailView.jsx`.\n\n### Definition of Done\n- [ ] Failing TDD backend security/integration tests and frontend Markdown parser/renderer tests written first (Red)\n- [ ] Safe React-element Markdown renderer (`frontend/src/utils/markdownParser.js`, `frontend/src/components/MarkdownContent.jsx`) and RTL styles implemented\n- [ ] Targeted backend and frontend tests plus `npm --prefix frontend run build` + `build:verify` pass (Green)"
   },
   {
     "key": "story-4.4",

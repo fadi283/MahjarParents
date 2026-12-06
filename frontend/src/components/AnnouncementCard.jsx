@@ -6,11 +6,12 @@ import {
   sanitizeImageUrl,
 } from '../utils/mediaEmbeds.js';
 import LazyMediaImage from './LazyMediaImage.jsx';
+import MarkdownContent from './MarkdownContent.jsx';
 import PostMediaGallery from './PostMediaGallery.jsx';
 import ShareActions from './ShareActions.jsx';
 
-export const SUMMARY_PREVIEW_MAX_LENGTH = 280;
-export const SUMMARY_PREVIEW_MAX_LINES = 4;
+export const SUMMARY_PREVIEW_MAX_LENGTH = 1200;
+export const SUMMARY_PREVIEW_MAX_LINES = 10;
 
 export const CATEGORY_LABELS = {
   general: 'إعلان عام',
@@ -74,10 +75,25 @@ export function buildAnnouncementTextState(post) {
   }
 
   const lines = fullText ? fullText.split('\n') : [];
-  const exceedsLines = lines.length > SUMMARY_PREVIEW_MAX_LINES;
-  const exceedsLength = fullText.length > SUMMARY_PREVIEW_MAX_LENGTH;
+  let nonEmptyCount = 0;
+  let cutoffLineIndex = lines.length;
+  let exceedsLines = false;
 
-  if (!exceedsLines && !exceedsLength) {
+  for (let i = 0; i < lines.length; i += 1) {
+    if (lines[i].trim().length > 0) {
+      nonEmptyCount += 1;
+      if (nonEmptyCount > SUMMARY_PREVIEW_MAX_LINES) {
+        cutoffLineIndex = i;
+        exceedsLines = true;
+        break;
+      }
+    }
+  }
+
+  const exceedsUnbrokenLength =
+    !exceedsLines && nonEmptyCount <= 2 && fullText.length > SUMMARY_PREVIEW_MAX_LENGTH;
+
+  if (!exceedsLines && !exceedsUnbrokenLength) {
     return {
       fullText,
       previewText: fullText,
@@ -87,19 +103,30 @@ export function buildAnnouncementTextState(post) {
   }
 
   let candidate = exceedsLines
-    ? lines.slice(0, SUMMARY_PREVIEW_MAX_LINES).join('\n')
+    ? lines.slice(0, cutoffLineIndex).join('\n').trimEnd()
     : fullText;
 
-  const maxSlice = SUMMARY_PREVIEW_MAX_LENGTH - 1;
-  if (candidate.length > maxSlice) {
+  if (exceedsUnbrokenLength) {
+    const maxSlice = SUMMARY_PREVIEW_MAX_LENGTH - 1;
     const sliced = candidate.slice(0, maxSlice);
     const lastSpace = Math.max(sliced.lastIndexOf(' '), sliced.lastIndexOf('\n'));
     candidate =
       lastSpace >= Math.floor(maxSlice * 0.6) ? sliced.slice(0, lastSpace) : sliced;
+    candidate = candidate.trimEnd();
   }
 
-  candidate = candidate.trimEnd();
-  const previewText = /(?:…|\.{3})$/.test(candidate) ? candidate : `${candidate}…`;
+  // Close an unclosed Markdown code fence if truncation happened inside one
+  const fenceCount = (candidate.match(/^```/gm) || []).length;
+  if (fenceCount % 2 === 1) {
+    candidate = `${candidate}\n\`\`\``;
+  }
+
+  const lastLine = candidate.split('\n').pop()?.trim() ?? '';
+  const skipEllipsis =
+    lastLine.startsWith('```') ||
+    /^(?:---+|\*\*\*+|___+)$/.test(lastLine) ||
+    /(?:…|\.{3})$/.test(candidate);
+  const previewText = skipEllipsis ? candidate : `${candidate}…`;
 
   return {
     fullText,
@@ -173,7 +200,10 @@ export default function AnnouncementCard({
         <h3 className="announcement-card__title">{title}</h3>
 
         <div className="announcement-card__summary-block">
-          <p className="announcement-card__summary">{displayedText}</p>
+          <MarkdownContent
+            content={displayedText}
+            className="announcement-card__summary"
+          />
           {isTruncated && (
             <button
               type="button"
@@ -181,7 +211,7 @@ export default function AnnouncementCard({
               aria-expanded={isExpanded}
               onClick={() => setIsExpanded((prev) => !prev)}
             >
-              {isExpanded ? 'عرض أقل' : 'عرض المزيد...'}
+              {isExpanded ? 'عرض أقل' : 'اقرأ المزيد'}
             </button>
           )}
         </div>
@@ -205,7 +235,12 @@ export default function AnnouncementCard({
 
         {(separateDetails || embeds.length > 0 || (post.images ?? post.gallery)?.length > 0) && (
           <div className="announcement-card__details">
-            {separateDetails && <p className="post-detail__content">{separateDetails}</p>}
+            {separateDetails && (
+              <MarkdownContent
+                content={separateDetails}
+                className="post-detail__content"
+              />
+            )}
             <PostMediaGallery
               post={post}
               excludeImageUrls={safeImageUrl ? [safeImageUrl] : []}
