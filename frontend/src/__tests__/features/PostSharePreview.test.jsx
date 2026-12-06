@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import path from 'node:path';
@@ -7,6 +8,7 @@ import { createRequire } from 'node:module';
 
 import App, { resolvePageFromLocation } from '../../App.jsx';
 import AnnouncementsFeed from '../../components/AnnouncementsFeed.jsx';
+import { scheduleScrollToPostHeader } from '../../components/PostDetailView.jsx';
 import {
   DEFAULT_SITE_META,
   applyDocumentMetaForPost,
@@ -437,4 +439,156 @@ test('createPostPreviewHandler retries transient cold-start errors and sets 7-da
   assert.match(res.headers['cache-control'] || '', /stale-if-error=604800/);
   assert.match(res.headers['cdn-cache-control'] || '', /stale-while-revalidate=604800/);
   assert.match(res.headers['vercel-cdn-cache-control'] || '', /stale-if-error=604800/);
+});
+
+test('scheduleScrollToPostHeader scrolls to post title start, falls back for legacy Safari, supports cancellation, and handles null safely', () => {
+  // Safe no-op for null or non-scrollable element
+  const cancelNull = scheduleScrollToPostHeader(null);
+  assert.equal(typeof cancelNull, 'function');
+  cancelNull();
+
+  const cancelInvalid = scheduleScrollToPostHeader({});
+  assert.equal(typeof cancelInvalid, 'function');
+  cancelInvalid();
+
+  // Synchronous fallback when scheduleFrame is explicitly null
+  const syncCalls = [];
+  let syncScrolled = false;
+  scheduleScrollToPostHeader(
+    {
+      scrollIntoView: (opts) => syncCalls.push(opts),
+    },
+    {
+      scheduleFrame: null,
+      onScrolled: () => {
+        syncScrolled = true;
+      },
+    }
+  );
+  assert.deepEqual(syncCalls, [{ behavior: 'instant', block: 'start' }]);
+  assert.equal(syncScrolled, true);
+
+  // Legacy Safari fallback: if 'instant' throws TypeError, falls back cleanly to 'auto'
+  const fallbackCalls = [];
+  let fallbackScrolled = false;
+  scheduleScrollToPostHeader(
+    {
+      scrollIntoView: (opts) => {
+        fallbackCalls.push(opts);
+        if (opts.behavior === 'instant') {
+          throw new TypeError('Invalid scroll behavior');
+        }
+      },
+    },
+    {
+      scheduleFrame: null,
+      onScrolled: () => {
+        fallbackScrolled = true;
+      },
+    }
+  );
+  assert.deepEqual(fallbackCalls, [
+    { behavior: 'instant', block: 'start' },
+    { behavior: 'auto', block: 'start' },
+  ]);
+  assert.equal(fallbackScrolled, true);
+
+  // Deferred frame scheduling fires only when callback executes
+  let queuedCb = null;
+  let cancelledId = null;
+  const frameCalls = [];
+  let frameScrolled = false;
+  const cancelScheduled = scheduleScrollToPostHeader(
+    {
+      scrollIntoView: (opts) => frameCalls.push(opts),
+    },
+    {
+      scheduleFrame: (cb) => {
+        queuedCb = cb;
+        return 77;
+      },
+      cancelFrame: (id) => {
+        cancelledId = id;
+      },
+      onScrolled: () => {
+        frameScrolled = true;
+      },
+    }
+  );
+  assert.equal(frameCalls.length, 0);
+  assert.equal(frameScrolled, false);
+  queuedCb();
+  assert.deepEqual(frameCalls, [{ behavior: 'instant', block: 'start' }]);
+  assert.equal(frameScrolled, true);
+  cancelScheduled();
+  assert.equal(cancelledId, 77);
+
+  // Cancelling before frame fires prevents scrolling
+  const abortedCalls = [];
+  let abortedScrolled = false;
+  let abortedCb = null;
+  const cancelAborted = scheduleScrollToPostHeader(
+    {
+      scrollIntoView: (opts) => abortedCalls.push(opts),
+    },
+    {
+      scheduleFrame: (cb) => {
+        abortedCb = cb;
+        return 88;
+      },
+      cancelFrame: (id) => {
+        cancelledId = id;
+      },
+      onScrolled: () => {
+        abortedScrolled = true;
+      },
+    }
+  );
+  cancelAborted();
+  assert.equal(cancelledId, 88);
+  abortedCb();
+  assert.equal(abortedCalls.length, 0);
+  assert.equal(abortedScrolled, false);
+});
+
+test('Shared post detail view marks detail container, wires one-time scroll to post header, and styles sticky-nav clearance', () => {
+  const detailHtml = renderToStaticMarkup(
+    <AnnouncementsFeed
+      posts={samplePosts}
+      activePostId={102}
+      shareBaseUrl="https://mahjar.example.org"
+    />
+  );
+  assert.match(detailHtml, /class="announcements-feed announcements-feed--detail"/);
+
+  const feedHtml = renderToStaticMarkup(
+    <AnnouncementsFeed
+      posts={samplePosts}
+      shareBaseUrl="https://mahjar.example.org"
+    />
+  );
+  assert.ok(!feedHtml.includes('announcements-feed--detail'));
+
+  const detailViewSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/PostDetailView.jsx'),
+    'utf-8'
+  );
+  assert.match(detailViewSrc, /scheduleScrollToPostHeader\(/);
+  assert.match(detailViewSrc, /ref=\{headerRef\}/);
+  assert.match(detailViewSrc, /lastScrolledPostIdRef/);
+
+  const cssSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/styles.css'),
+    'utf-8'
+  );
+  assert.match(
+    cssSrc,
+    /\.post-detail__header\s*\{[^}]*scroll-margin-top:\s*4rem/s,
+    'Mobile .post-detail__header must clear the sticky navigation bar'
+  );
+  assert.match(
+    cssSrc,
+    /\.announcements-feed--detail\s*\{[^}]*min-height:\s*100svh/s,
+    'Detail view must provide full-viewport height so short shared posts can scroll cleanly to the title'
+  );
 });

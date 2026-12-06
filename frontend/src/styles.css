@@ -178,6 +178,11 @@ textarea:focus-visible {
   min-width: 0;
 }
 
+.announcements-feed--detail {
+  min-height: 100vh;
+  min-height: 100svh;
+}
+
 .announcements-feed__header {
   display: flex;
   flex-direction: column;
@@ -743,6 +748,7 @@ textarea:focus-visible {
   margin: 0 auto;
   min-width: 0;
   overflow-wrap: break-word;
+  scroll-margin-top: 4rem;
 }
 
 .post-detail__status,
@@ -800,6 +806,7 @@ textarea:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 0.65rem;
+  scroll-margin-top: 4rem;
 }
 
 .post-detail__meta {
@@ -2691,6 +2698,11 @@ textarea:focus-visible {
   .site-nav__link { width: auto; justify-content: center; white-space: nowrap; }
 
   .site-nav__admin-item { margin-inline-start: auto; }
+
+  .post-detail,
+  .post-detail__header {
+    scroll-margin-top: 4.75rem;
+  }
 }
 
 /* Direct Contacts Section (Mobile-First Cohesive Buttons) */

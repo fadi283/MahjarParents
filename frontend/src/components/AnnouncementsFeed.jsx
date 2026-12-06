@@ -118,7 +118,7 @@ export default function AnnouncementsFeed({
       <section
         id="announcements-feed"
         dir="rtl"
-        className="announcements-feed"
+        className="announcements-feed announcements-feed--detail"
         aria-labelledby="announcements-feed-heading"
       >
         <h2 id="announcements-feed-heading" className="sr-only">
